@@ -1,0 +1,1734 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HF-Harvester</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --border:#2a2f3a; --text:#e6e8ee; --muted:#8a90a0; --accent:#4f8fff; --ok:#3ddc84; --warn:#ffb84f; --err:#ff6b6b; --sel:#2a3a55; }
+  [data-theme="light"] { --bg:#f5f6f8; --panel:#ffffff; --panel2:#eef0f4; --border:#d8dce3; --text:#1c2028; --muted:#5a6270; --accent:#2f6fe0; --sel:#dbe7ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:12px; padding:10px 16px; border-bottom:1px solid var(--border); background:var(--panel); }
+  header h1 { font-size:18px; margin:0; letter-spacing:.3px; }
+  header .sub { color:var(--muted); font-size:12px; }
+  header .spacer { flex:1; }
+  button { font:inherit; cursor:pointer; border:1px solid var(--border); background:var(--panel2); color:var(--text); border-radius:6px; padding:6px 12px; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.primary:hover { filter:brightness(1.1); }
+  button.small { padding:3px 8px; font-size:12px; }
+  button.icon { padding:4px 8px; }
+  input[type=text], input[type=number], select, textarea { font:inherit; background:var(--panel2); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 8px; }
+  input[type=checkbox] { accent-color:var(--accent); width:16px; height:16px; }
+  #tabbar { display:flex; align-items:center; gap:6px; padding:8px 12px; background:var(--panel); border-bottom:1px solid var(--border); overflow-x:auto; }
+  .tab { display:flex; align-items:center; gap:8px; padding:6px 10px; border:1px solid var(--border); border-radius:8px 8px 0 0; background:var(--panel2); cursor:pointer; max-width:260px; }
+  .tab.active { background:var(--bg); border-bottom-color:var(--bg); }
+  .tab .tname { font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tab .tclose { color:var(--muted); font-size:14px; padding:0 2px; }
+  .tab .tclose:hover { color:var(--err); }
+  #tabs { padding:0; }
+  .tab-panel { display:none; padding:14px 16px; max-width:1200px; margin:0 auto; }
+  .tab-panel.active { display:block; }
+  .row { display:flex; gap:10px; align-items:center; margin-bottom:10px; flex-wrap:wrap; }
+  .row input[type=text] { flex:1; min-width:220px; }
+  .meta { color:var(--muted); font-size:12px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:12px; margin-bottom:12px; }
+  .file-row { display:grid; grid-template-columns: 26px 1fr auto; gap:6px 10px; align-items:center; padding:8px 10px; border-bottom:1px solid var(--border); }
+  .file-row:last-child { border-bottom:none; }
+  .file-row .path { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12px; word-break:break-all; }
+  .file-row .size { text-align:right; font-size:12px; color:var(--muted); }
+  .file-row .bar { grid-column: 1 / -1; height:6px; background:var(--panel2); border-radius:3px; overflow:hidden; }
+  .file-row .bar > div { height:100%; background:var(--accent); width:0%; transition:width .2s; }
+  .file-row .status { grid-column: 1 / -1; font-size:11px; color:var(--muted); text-align:left; white-space:normal; overflow-wrap:anywhere; word-break:break-word; line-height:1.35; }
+  #updatesModal table td, #updatesModal th { padding:4px 8px; border-bottom:1px solid var(--border); font-size:12px; text-align:left; white-space:nowrap; }
+  #updatesModal .note { color:var(--muted); font-size:11px; }
+  .row-actions { margin-left:8px; }
+  .row-actions button { padding:2px 6px; font-size:11px; }
+  .file-row.done .status { color:var(--ok); }
+  .file-row.failed .status { color:var(--err); }
+  .file-row .status.stale-err { color:var(--err); font-weight:600; }
+  .file-row .status.waiting { color:var(--warn); font-weight:600; }
+  .file-row.done .status.skipped { color:var(--muted); }
+  #collisionModal table td, #collisionModal th { padding:4px 8px; border-bottom:1px solid var(--border); font-size:12px; text-align:left; white-space:nowrap; }
+  #collisionModal .sha { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:11px; color:var(--muted); }
+  .coll-badge { display:inline-block; padding:1px 6px; border-radius:10px; font-size:11px; border:1px solid var(--ok); color:var(--ok); }
+  .coll-badge.warn { border-color:var(--warn); color:var(--warn); }
+  /* F3 (v1.2) — visible dest index badges on file rows */
+  .dl-badge { display:inline-block; margin-left:8px; padding:1px 6px; border-radius:10px; font-size:11px; border:1px solid var(--ok); color:var(--ok); white-space:nowrap; vertical-align:middle; }
+  .dl-badge.warn { border-color:var(--warn); color:var(--warn); }
+  /* v1.2.1 — stall-visibility banner + dest inventory line */
+  .stall-banner { display:none; align-items:center; gap:10px; margin:8px 12px 0; padding:8px 12px; border:1px solid var(--warn); border-radius:8px; background:var(--panel2); color:var(--warn); font-size:13px; }
+  .stall-banner.show { display:flex; }
+  .stall-banner button { margin-left:auto; flex-shrink:0; }
+  .dest-meta { font-size:12px; color:var(--muted); margin:-4px 0 10px; padding:0 2px; }
+  /* F1/F2 (v1.2) — page control row under Fetch files + priority controls */
+  .page-controls { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px; font-size:12px; }
+  .page-controls .prio-label { color:var(--muted); display:flex; align-items:center; gap:4px; }
+  select.prio-sel { font-size:11px; padding:1px 2px; }
+  select.prio-sel.prio-high { color:var(--accent); border-color:var(--accent); }
+  select.prio-sel.prio-low { color:var(--warn); border-color:var(--warn); }
+  #globalPauseBtn.paused { border-color:var(--warn); color:var(--warn); }
+  .totalizer { display:flex; gap:18px; align-items:center; padding:10px 12px; background:var(--panel2); border:1px solid var(--border); border-radius:8px; margin-bottom:12px; font-size:13px; }
+  .totalizer b { color:var(--accent); }
+  .master-label { display:flex; align-items:center; gap:6px; font-size:13px; color:var(--muted); cursor:pointer; }
+  .settings-drawer { position:fixed; top:0; right:0; width:340px; height:100%; background:var(--panel); border-left:1px solid var(--border); transform:translateX(100%); transition:transform .2s; z-index:50; padding:16px; overflow-y:auto; }
+  .settings-drawer.open { transform:translateX(0); }
+  .settings-drawer h2 { font-size:15px; margin:0 0 12px; }
+  .settings-drawer label { display:block; font-size:12px; color:var(--muted); margin:10px 0 4px; }
+  .settings-drawer input, .settings-drawer select { width:100%; }
+  .settings-drawer .row2 { display:flex; gap:8px; }
+  .settings-drawer .row2 > * { flex:1; }
+  .modal-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.5); display:none; z-index:60; }
+  .modal-backdrop.open { display:block; }
+  .modal { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:16px; width:520px; max-width:92vw; max-height:80vh; display:none; z-index:61; overflow-y:auto; }
+  .modal.open { display:block; }
+  /* v1.2.2 — the collision popup was too small to read the table */
+  #collisionModal { width:min(920px, 94vw); max-width:94vw; max-height:88vh; }
+  .modal h3 { margin:0 0 10px; font-size:15px; }
+  .modal .crumbs { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+  .modal .crumbs button { font-size:12px; padding:3px 8px; }
+  .modal .entries { border:1px solid var(--border); border-radius:8px; max-height:320px; overflow-y:auto; }
+  .modal .entry { padding:6px 10px; cursor:pointer; display:flex; justify-content:space-between; font-size:13px; }
+  .modal .entry:hover { background:var(--sel); }
+  .modal .entry.dir::after { content:"📁"; color:var(--muted); }
+  .modal .entry.file { opacity:.6; cursor:default; }
+  .modal .footer { display:flex; gap:8px; justify-content:flex-end; margin-top:12px; }
+  /* V1 — the picker modal pins title/crumbs/roots/input/footer; only .entries
+     scrolls, so the footer stays visible on long listings. */
+  #modal { overflow:hidden; }
+  #modal.open { display:flex; flex-direction:column; }
+  #modal .entries { flex:1 1 auto; min-height:0; max-height:none; }
+  #modal .footer { flex-shrink:0; }
+  .picker-goto { display:flex; gap:6px; margin-bottom:10px; }
+  .picker-goto input { flex:1; min-width:0; }
+  .toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:var(--panel2); border:1px solid var(--border); padding:8px 14px; border-radius:8px; z-index:100; font-size:13px; display:none; }
+  .toast.show { display:block; }
+  .toast.err { border-color:var(--err); color:var(--err); }
+  /* v1.2.2 — version badge in the top bar (value injected from /health at load) */
+  .ver-badge { font-size:11px; font-weight:600; color:var(--muted); border:1px solid var(--border); border-radius:999px; padding:2px 8px; vertical-align:middle; margin-left:6px; letter-spacing:.02em; }
+</style>
+</head>
+<body>
+<header>
+  <h1>HF-Harvester <span class="ver-badge" id="verBadge" title="Server version (from /health)"></span></h1>
+  <span class="sub">Hugging Face file downloader</span>
+  <span class="spacer"></span>
+  <button id="themeBtn" title="Toggle theme">🌓</button>
+  <button id="globalPauseBtn" class="small-btn" title="Pause every download globally — transfers suspend, queued jobs wait. Ephemeral: resets on server restart.">⏸ Pause all</button>
+  <button id="globalStopBtn" class="small-btn" title="Cancel every download everywhere (destructive — existing files are never deleted)">⏹ Stop all</button>
+  <button id="checkUpdatesBtn" class="small-btn" title="Compare manifest against the live HF tree">Check for updates</button>
+  <button id="loadManifestBtn" class="small-btn" title="Load a manifest file from disk">Load manifest…</button>
+  <button id="settingsBtn">⚙ Settings</button>
+</header>
+<div id="tabbar"></div>
+<div id="stallBanner" class="stall-banner" title="A parked job is holding the scheduler — at max_concurrent 1 this blocks every download behind it">
+  <span id="stallBannerText"></span>
+  <button id="stallBannerBtn" class="small-btn">Review decisions</button>
+</div>
+<div id="tabs"></div>
+
+<div class="settings-drawer" id="settingsDrawer">
+  <h2>Settings</h2>
+  <label>Bandwidth cap (KB/s) — 0 = unlimited</label>
+  <div class="row2">
+    <input type="number" id="setBandwidth" min="0" step="1" placeholder="e.g. 500">
+    <select id="setBandwidthUnit">
+      <option value="KB/s">KB/s</option>
+      <option value="MB/s">MB/s</option>
+    </select>
+  </div>
+  <label>Retry delay (seconds)</label>
+  <select id="setRetryDelay">
+    <option value="5">5 s</option>
+    <option value="10">10 s</option>
+    <option value="30">30 s</option>
+    <option value="60">1 min</option>
+    <option value="300">5 min</option>
+    <option value="900">15 min</option>
+    <option value="custom">Custom…</option>
+  </select>
+  <input type="number" id="setRetryDelayCustom" min="1" placeholder="custom seconds" style="display:none; margin-top:6px;">
+  <label>Max retries</label>
+  <input type="number" id="setMaxRetries" min="0" max="20" step="1">
+  <label>Max concurrent downloads</label>
+  <input type="number" id="setMaxConcurrent" min="1" max="64" step="1" placeholder="3">
+  <label>Segments per file (1 = single connection)</label>
+  <input type="number" id="setSegmentsPerFile" min="1" max="64" step="1" placeholder="4">
+  <label>HF access token (gated/private repos)</label>
+  <input type="text" id="setToken" placeholder="hf_…" autocomplete="off">
+  <label id="setTokenClearWrap" style="display:none;"><input type="checkbox" id="setTokenClear"> Remove saved token</label>
+  <label>Default destination</label>
+  <div class="row2">
+    <input type="text" id="setDefaultDest">
+    <button class="small" id="setDefaultDestBrowse">Browse</button>
+  </div>
+  <div id="settingsError" style="display:none; margin-top:10px; padding:8px 10px; border:1px solid #b45309; border-radius:6px; color:#b45309; font-size:12px;"></div>
+  <div style="display:flex; gap:8px; margin-top:14px;">
+    <button class="primary" id="settingsSave">Save</button>
+    <button id="settingsClose">Close</button>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modalBackdrop"></div>
+<div class="modal" id="modal">
+  <h3 id="modalTitle">Browse</h3>
+  <div class="crumbs" id="modalCrumbs"></div>
+  <div class="crumbs" id="modalRoots"></div>
+  <div class="picker-goto">
+    <input type="text" id="modalPathInput" placeholder="or type an absolute path — e.g. /mnt/data or C:\Models">
+    <button id="modalGo">Go</button>
+    <button id="modalBrowse" title="Reset to the home directory">Browse</button>
+  </div>
+  <div class="entries" id="modalEntries"></div>
+  <div class="footer">
+    <button id="modalCancel">Cancel</button>
+    <button class="primary" id="modalSelect">Select</button>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="updatesBackdrop"></div>
+<div class="modal" id="updatesModal">
+  <h3>Check for updates — manifest vs live HF tree</h3>
+  <div id="updatesBody" style="max-height:46vh;overflow-y:auto;margin:8px 0;border:1px solid var(--border);border-radius:8px;padding:6px;">Loading…</div>
+  <div class="footer">
+    <button id="updatesDownloadBtn" class="primary small-btn" style="display:none;">Download new versions</button>
+    <button id="updatesCloseBtn">Close</button>
+  </div>
+</div>
+<div class="modal-backdrop" id="collisionBackdrop"></div>
+<div class="modal" id="collisionModal">
+  <h3>Collision — files already exist at destination</h3>
+  <div class="meta" id="collisionMeta">Nothing to decide.</div>
+  <div id="collisionBody" style="max-height:68vh;overflow-y:auto;margin:8px 0;border:1px solid var(--border);border-radius:8px;padding:6px;"></div>
+  <label class="master-label" style="margin:0 0 10px;">Apply same choice to all collisions:
+    <select id="collisionApplyAll" style="margin-left:6px;">
+      <option value="">— per-file only —</option>
+      <option value="keep_both">Keep both (save old as versioned copy)</option>
+      <option value="overwrite">Overwrite existing file</option>
+      <option value="ignore">Ignore update</option>
+    </select>
+  </label>
+  <div class="footer">
+    <button id="collisionCancelBatchBtn">Cancel batch</button>
+    <button class="primary" id="collisionApplyBtn">Apply decisions</button>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const state = {
+  tabs: [],           // {id, url, files, selected:Set, dest, jobs:Map}
+  activeTab: null,
+  settings: {},
+};
+
+const $ = sel => document.querySelector(sel);
+const $$ = sel => Array.from(document.querySelectorAll(sel));
+
+function toast(msg, err=false) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.className = "toast show" + (err ? " err" : "");
+  setTimeout(() => t.className = "toast", 3500);
+}
+
+function fmtGB(bytes) {
+  if (bytes == null) return "—";
+  const gb = bytes / 1e9;
+  if (gb >= 0.001) return gb.toFixed(3) + " GB";
+  const mb = bytes / 1e6;
+  if (mb >= 1) return mb.toFixed(1) + " MB";
+  const kb = bytes / 1e3;
+  if (kb >= 1) return kb.toFixed(1) + " KB";
+  return bytes + " B";
+}
+
+function fmtETA(sec) { sec = Math.max(0, Math.ceil(sec)); const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s2 = sec % 60; return `${String(h).padStart(2,"0")}:${String(m).padStart(2,"0")}:${String(s2).padStart(2,"0")}`; }
+function fmtSpeed(bytesPerSec) {
+  if (bytesPerSec >= 1e6) return (bytesPerSec/1e6).toFixed(1) + " MB/s";
+  if (bytesPerSec >= 1e3) return (bytesPerSec/1e3).toFixed(0) + " KB/s";
+  return bytesPerSec.toFixed(0) + " B/s";
+}
+
+// ---------- persistence ----------
+function persist() {
+  // keep tabs light: url + files + selected + dest (+ page priority, F2)
+  const data = state.tabs.map(t => ({id: t.id, url: t.url, files: t.files, selected: [...t.selected], dest: t.dest, priority: t.priority ?? 0}));
+  localStorage.setItem("hfharvester.tabs", JSON.stringify(data));
+  localStorage.setItem("hfharvester.active", state.activeTab || "");
+}
+function restore() {
+  try {
+    const raw = localStorage.getItem("hfharvester.tabs");
+    if (!raw) return;
+    const data = JSON.parse(raw);
+    state.tabs = data.map(t => ({id: t.id, url: t.url, files: t.files || [], selected: new Set(t.selected || []), dest: t.dest || "", priority: t.priority ?? 0, jobs: new Map()}));
+    state.activeTab = localStorage.getItem("hfharvester.active") || (state.tabs[0] && state.tabs[0].id) || null;
+  } catch (e) {}
+}
+
+// ---------- tabs ----------
+function newTab() {
+  const id = "tab_" + Math.random().toString(36).slice(2, 9);
+  state.tabs.push({id, url: "", files: [], selected: new Set(), dest: "", jobs: new Map()});
+  state.activeTab = id;
+  persist(); render();
+}
+
+function closeTab(id) {
+  const t = state.tabs.find(x => x.id === id);
+  if (t) {
+    // K4 — release this tab's EventSource capacity BEFORE it leaves state.tabs:
+    // purge its pending subscriptions, close every job's stream (each release
+    // feeds pumpEsQueue, which promotes other tabs' waiters into the freed
+    // slots), and empty the job map so no stale reference can reopen a stream.
+    // Without this, esLive stays pinned at ES_MAX and fresh jobs starve in
+    // esPending until some unrelated job finishes.
+    t._closed = true;   // a late syncJobsForTab (fetch in flight) must not resurrect this tab
+    for (let i = esPending.length - 1; i >= 0; i--) if (esPending[i].t === t) esPending.splice(i, 1);
+    // v1.2.1 — a parked job whose tab closes can NEVER be decided: the
+    // scheduler holds its slot forever (the permanent global stall, Archer
+    // gap 1g). Cancel parked jobs server-side on tab close — cancel is
+    // non-destructive (existing files are never deleted); re-index +
+    // re-queue restores the flow. Queued/running jobs keep going by design.
+    let _parked = 0;
+    for (const job of t.jobs.values()) {
+      if (job.status === "waiting_for_decision") {
+        _parked++;
+        fetch(`/api/jobs/${job.id}/cancel`, {method: "POST"}).catch(() => {});
+        const _qi = collisionQueue.findIndex(r => r.jobId === job.id);
+        if (_qi >= 0) collisionQueue.splice(_qi, 1);
+      }
+    }
+    for (const job of [...t.jobs.values()]) closeJobEs(job);
+    t.jobs.clear();
+    if (_parked) toast(`${_parked} parked job(s) cancelled with the tab — existing files untouched; re-index to re-queue`);
+  }
+  state.tabs = state.tabs.filter(x => x.id !== id);
+  if (state.activeTab === id) state.activeTab = state.tabs[0]?.id || null;
+  persist(); render();
+  pumpEsQueue();   // safety net: hand any freed slots to still-waiting subscriptions
+}
+
+function activeTab() { return state.tabs.find(t => t.id === state.activeTab); }
+
+// Repo name for tab labels / document.title. Handles
+// https://huggingface.co/[models|datasets|spaces/]owner/repo with optional
+// /tree/… or /blob/… suffixes, plus bare owner/repo. Falls back to last segment.
+function repoNameFromUrl(url) {
+  if (!url) return "";
+  let u = String(url).trim().split(/[?#]/)[0];
+  u = u.replace(/^[a-z][a-z0-9+.-]*:\/\/(?:www\.)?/i, "").replace(/^huggingface\.co\//i, "");
+  const parts = u.split("/").filter(Boolean);
+  if (["models", "datasets", "spaces"].includes(parts[0])) parts.shift();
+  if (!parts.length) return "";
+  return parts.length >= 2 ? parts[1] : parts[0];
+}
+function tabLabel(t) {
+  if (!t.url) return "New tab";
+  return repoNameFromUrl(t.url) || t.url;
+}
+function syncDocTitle() {
+  const t = activeTab();
+  const name = t ? tabLabel(t) : "";
+  document.title = (name && name !== "New tab") ? `${name} — HF-Harvester` : "HF-Harvester";
+}
+
+function render() {
+  const bar = $("#tabbar");
+  bar.innerHTML = "";
+  for (const t of state.tabs) {
+    const el = document.createElement("div");
+    el.className = "tab" + (t.id === state.activeTab ? " active" : "");
+    el.innerHTML = `<span class="tname">${escapeHtml(tabLabel(t))}</span><span class="tclose" data-id="${t.id}">×</span>`;
+    el.addEventListener("click", e => {
+      if (e.target.classList.contains("tclose")) { closeTab(t.id); return; }
+      state.activeTab = t.id; persist(); render();
+    });
+    bar.appendChild(el);
+  }
+  const addBtn = document.createElement("button");
+  addBtn.textContent = "+";
+  addBtn.className = "icon";
+  addBtn.addEventListener("click", newTab);
+  bar.appendChild(addBtn);
+
+  const container = $("#tabs");
+  container.innerHTML = "";
+  for (const t of state.tabs) {
+    const panel = document.createElement("div");
+    panel.className = "tab-panel" + (t.id === state.activeTab ? " active" : "");
+    panel.innerHTML = tabHTML(t);
+    container.appendChild(panel);
+    wireTab(t, panel);
+  }
+  updateTotalizer();
+  for (const t of state.tabs) {
+    for (const [id, job] of t.jobs) {
+      const panel = findPanel(t.id);
+      if (panel) updateJobRow(t, job, panel);
+    }
+  }
+  syncDocTitle();
+}
+
+function tabHTML(t) {
+  const dest = t.dest || "";
+  const pagePrio = t.priority ?? 0;
+  const prioOpts = (v) => [10, 0, -10].map(p =>
+    `<option value="${p}"${p === v ? " selected" : ""}>${p === 10 ? "High" : p === 0 ? "Normal" : "Low"}</option>`).join("");
+  return `
+    <div class="card">
+      <div class="row">
+        <input type="text" class="url-input" placeholder="https://huggingface.co/models/owner/repo  (or owner/repo)" value="${escapeAttr(t.url)}">
+        <button class="primary fetch-btn">Fetch files</button>
+      </div>
+      <div class="page-controls">
+        <button class="small pause-page-btn" title="Pause every download on this page (transfers suspend, queued jobs wait)">⏸ Pause page</button>
+        <button class="small stop-page-btn" title="Cancel every download on this page (destructive — existing files are never deleted)">⏹ Stop page</button>
+        <button class="small reindex-btn" title="Re-scan the destination folder and refresh the already-downloaded / differs / not-verified badges — creates no jobs">Re-index folder</button>
+        <label class="prio-label" title="Priority for this page's downloads — applied to new jobs and, on change, to this page's active jobs">Page priority
+          <select class="page-prio-sel">${prioOpts(pagePrio)}</select>
+        </label>
+      </div>
+      <div class="meta">${t.files.length ? t.files.length + " files · total " + fmtGB(totalSelected(t)) : "Paste a repo URL to list files"}</div>
+    </div>
+    <div class="card">
+      <div class="row">
+        <input type="text" class="dest-input" placeholder="Destination directory" value="${escapeAttr(dest)}">
+        <button class="small browse-btn">Browse…</button>
+        <button class="small open-btn">Open folder</button>
+      </div>
+      <div class="totalizer">
+        <label class="master-label" title="Select all / deselect all"><input type="checkbox" class="master-check"> Select all</label>
+        <span>Selected: <b class="sel-count">0</b> files</span>
+        <span>Total: <b class="sel-size">0 B</b></span>
+        <button class="primary start-btn" style="margin-left:auto">Download selected</button>
+      </div>
+      ${t.inventory && !t.inventory.error ? `<div class="dest-meta">Destination folder: <b>${t.inventory.total_files}</b> file(s) · <b>${fmtGB(t.inventory.total_bytes)}</b> on disk · captured ${t.invTime ? new Date(t.invTime).toLocaleTimeString() : "—"}${t.inventory.truncated ? " · detail capped at 500 entries" : ""}${(t.flat && t.flat.length) ? ` · <span style="color:var(--warn)">⚠ ${t.flat.length} destination path collision(s) in the selection</span>` : ""}</div>` : (t.inventory && t.inventory.error ? `<div class="dest-meta" style="color:var(--err)">Destination inventory failed: ${escapeHtml(t.inventory.error)}</div>` : "")}
+      <div class="file-list">${t.files.map(f => fileRowHTML(t, f)).join("")}</div>
+    </div>
+  `;
+}
+
+// F3 (v1.2) — visible dest index. Badge source priority: the job's display-only
+// prescan stamp (server, queued at creation) first; else this page's fetch-time
+// index scan result (t.index, from POST /api/index/scan). A destination-path
+// collision (two listed files mapping to the same dest path — v1.2.4: repo
+// paths are preserved, so this only happens for odd paths that sanitize alike)
+// outranks everything — it is a warning about the selection itself, not the
+// dest state.
+// Verdicts are honest: identical = sha-verified skip; "differs"/"not verified"
+// are amber warnings, never presented as verification.
+function badgeFor(t, f, job) {
+  const terminal = job && (job.status === "done" || job.status === "failed" || job.status === "cancelled");
+  if (terminal) return null;   // status text carries the truth once a job ends
+  const flat = (t.flat || []).find(x => x.paths.includes(f.path));
+  if (flat) {
+    const others = flat.paths.filter(p => p !== f.path).join(", ");
+    return { text: `⚠ collides on dest path: ${others}`, warn: true };
+  }
+  const r = (job && job.prescan) || (t.index && t.index[f.path]) || null;
+  if (!r) return null;   // missing — plain row, nothing to badge
+  if (r.kind === "identical") return { text: "already downloaded — will skip", warn: false };
+  if (r.kind === "collision") return { text: "⚠ differs at dest", warn: true };
+  if (r.kind === "unverifiable") return { text: "⚠ not verified", warn: true };
+  return null;
+}
+function badgeHTML(b) {
+  return b ? `<span class="dl-badge${b.warn ? " warn" : ""}">${escapeHtml(b.text)}</span>` : "";
+}
+function prioSelectHTML(job) {
+  const v = job.priority ?? 0;
+  const cls = v > 0 ? " prio-high" : v < 0 ? " prio-low" : "";
+  return `<select class="prio-sel${cls}" data-job="${job.id}" title="Job priority — higher starts first (queued jobs only)">
+    <option value="10"${v >= 10 ? " selected" : ""}>High</option>
+    <option value="0"${v === 0 ? " selected" : ""}>Normal</option>
+    <option value="-10"${v <= -10 ? " selected" : ""}>Low</option>
+  </select>`;
+}
+
+function fileRowHTML(t, f) {
+  const job = jobForPath(t, f.path);
+  let status = job ? job.status : "idle";
+  let statusText = status;
+  if (job && job.skipped) { statusText = "already downloaded — skipped"; }
+  else if (status === "waiting_for_decision") { statusText = "⚠ decision needed — downloads blocked"; }
+  const terminal = status === "done" || status === "failed" || status === "cancelled";
+  let actions = "";
+  if (job && !terminal) {
+    if (status === "paused") {
+      actions = `<span class="row-actions"><button class="small play-btn" data-job="${job.id}">Play</button><button class="small cancel-btn" data-job="${job.id}">Cancel</button></span>`;
+    } else {
+      actions = `<span class="row-actions">${status === "running" || status === "retrying" || status === "waiting_for_decision" ? `<button class="small pause-btn" data-job="${job.id}">Pause</button>` : ""}${status === "waiting_for_decision" ? `<button class="small decision-btn" data-job="${job.id}">Decision</button>` : ""}<button class="small cancel-btn" data-job="${job.id}">Cancel</button></span>`;
+    }
+  } else if (job && (status === "failed" || status === "cancelled")) {
+    actions = `<span class="row-actions"><button class="small retry-btn" data-job="${job.id}">Retry</button></span>`;
+  }
+  const badge = badgeHTML(badgeFor(t, f, job));
+  const prio = job && !terminal ? prioSelectHTML(job) : "";
+  return `
+    <div class="file-row" data-path="${escapeAttr(f.path)}">
+      <input type="checkbox" class="file-check" ${t.selected.has(f.path) ? "checked" : ""}>
+      <div class="path">${escapeHtml(f.path)} ${badge} ${prio} ${actions}</div>
+      <div class="size">${fmtGB(f.size)}</div>
+      <div class="bar"><div></div></div>
+      <div class="status${job && job.skipped ? " skipped" : ""}" data-status="${status}">${escapeHtml(statusText)}</div>
+    </div>
+  `;
+}
+
+function pickByPath(t, path) {
+  let first = null;
+  for (const [id, job] of t.jobs) {
+    if (job.path !== path) continue;
+    const terminal = job.status === "done" || job.status === "failed" || job.status === "cancelled";
+    if (!terminal) return job;
+    if (!first) first = job;
+  }
+  return first;
+}
+function jobForPath(t, path) { return pickByPath(t, path); }
+
+function totalSelected(t) {
+  let s = 0;
+  for (const f of t.files) if (t.selected.has(f.path)) s += f.size || 0;
+  return s;
+}
+
+function updateTotalizer() {
+  for (const t of state.tabs) {
+    const panel = $(`.tab-panel[data-tab="${t.id}"]`) || findPanel(t.id);
+    if (!panel) continue;
+    const count = t.selected.size;
+    const size = totalSelected(t);
+    panel.querySelector(".sel-count").textContent = count;
+    panel.querySelector(".sel-size").textContent = fmtGB(size);
+    const master = panel.querySelector(".master-check");
+    if (master) {
+      const total = t.files.length;
+      master.disabled = total === 0;
+      master.checked = total > 0 && count === total;
+      master.indeterminate = count > 0 && count < total;
+    }
+  }
+}
+
+function findPanel(id) {
+  for (const p of $$(".tab-panel")) if (p.dataset.tab === id) return p;
+  return null;
+}
+
+function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function escapeAttr(s) { return escapeHtml(s); }
+
+function surfaceFailure(jobId, msg) {
+  for (const t of state.tabs) {
+    const job = t.jobs.get(jobId);
+    if (!job) continue;
+    const panelEl = findPanel(t.id);
+    if (panelEl) {
+      for (const r of panelEl.querySelectorAll(".file-row")) {
+        if (r.dataset.path === job.path) {
+          const statusEl = r.querySelector(".status");
+          if (statusEl) { statusEl.textContent = "error — refresh?"; statusEl.classList.add("stale-err"); }
+        }
+      }
+    }
+    break;
+  }
+  toast(msg, true);
+}
+async function callJobAction(jobId, action, label, onOk) {
+  let r = null;
+  try { r = await fetch(`/api/jobs/${jobId}/${action}`, {method: "POST"}); } catch (e) {}
+  if (!r || !r.ok) return surfaceFailure(jobId, `${label} failed — HTTP ${r ? r.status : "network error"} — job may be gone; refresh?`);
+  onOk();
+}
+async function retryJob(jobId) {
+  await callJobAction(jobId, "retry", "Retry", () => applyQueuedReset(jobId));
+}
+function applyQueuedReset(jobId) { for (const t of state.tabs) {
+    const job = t.jobs.get(jobId);
+    if (!job) continue;
+    closeJobEs(job);
+    job.status = "queued"; job.bytesDone = 0; job.error = null;
+    const panel = findPanel(t.id);
+    subscribeJob(t, jobId, panel);
+    updateJobRow(t, job, panel);
+    break;
+  }
+}
+async function pauseJob(jobId) {
+  await callJobAction(jobId, "pause", "Pause", () => applyStatusOnly(jobId, "paused"));
+}
+function applyStatusOnly(jobId, status) { for (const t of state.tabs) {
+    const job = t.jobs.get(jobId);
+    if (!job) continue;
+    job.status = status;
+    const panel = findPanel(t.id);
+    updateJobRow(t, job, panel);
+    break;
+  }
+}
+async function resumeJob(jobId) {
+  await callJobAction(jobId, "play", "Resume", () => applyQueuedReset(jobId));
+}
+
+async function cancelJob(jobId) {
+  await callJobAction(jobId, "cancel", "Cancel", () => applyStatusOnlyWithEsClose(jobId, "cancelled"));
+}
+function applyStatusOnlyWithEsClose(jobId, status) { for (const t of state.tabs) {
+    const job = t.jobs.get(jobId);
+    if (!job) continue;
+    job.status = status;
+    closeJobEs(job);
+    const panel = findPanel(t.id);
+    updateJobRow(t, job, panel);
+    break;
+  }
+}
+
+// ---------- F1 (v1.2) — global + page-scoped pause/stop ----------
+async function postControl(url, body) {
+  try {
+    const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
+    return await r.json();
+  } catch (e) { return null; }
+}
+async function pagePause(t) {
+  // v1.2.1 — two-way door: a paused page shows "Resume page" and lifts the
+  // gate (the v1.2 pause was a one-way trap — no resume path short of restart).
+  const pp = lastControl && (lastControl.paused_tabs || []).includes(t.id);
+  const d = await postControl(pp ? "/api/jobs/resume-all" : "/api/jobs/pause-all", {tab: t.id});
+  if (d && d.ok) toast(pp ? "Page resumed" : `Page paused — ${d.paused} running job(s) suspended, queued jobs held`);
+  else toast(pp ? "Resume page failed" : "Pause page failed", true);
+  refreshControlState();
+}
+async function pageStop(t) {
+  if (!confirm("Stop every download on this page?\nQueued, running and waiting jobs will be cancelled.\nExisting files at the destination are never deleted.")) return;
+  const d = await postControl("/api/jobs/stop-all", {tab: t.id});
+  if (d && d.ok) {
+    toast(`Page stopped — ${d.cancelled} job(s) cancelled`);
+    // Repaint: cancelled jobs get terminal rows via SSE/reconciler; force a
+    // resync so this page's rows never linger showing running progress.
+    await syncJobsForTab(t);
+    render();
+  } else toast("Stop page failed", true);
+  refreshControlState();
+}
+let lastControl = null;   // v1.2.1 — latest /api/control/state (page-pause toggle reads it)
+async function refreshControlState() {
+  try {
+    const r = await fetch("/api/control/state");
+    const d = await r.json();
+    if (!d || !d.ok) return;
+    lastControl = d;
+    const btn = $("#globalPauseBtn");
+    const paused = !!d.global_paused;
+    btn.textContent = paused ? "▶ Resume all" : "⏸ Pause all";
+    btn.classList.toggle("paused", paused);
+    btn.title = paused
+      ? "Resume every paused download and release the scheduler gate (state is ephemeral — resets on server restart)"
+      : "Pause every download globally — transfers suspend, queued jobs wait. Ephemeral: resets on server restart.";
+    // v1.2.1 — the stall v1.2 hid: a parked job blocks the scheduler (lethal at
+    // max_concurrent=1) and nothing said so. The banner makes it unmissable.
+    const n = d.waiting_decision || 0;
+    if (n > 0) {
+      $("#stallBannerText").textContent =
+        `⚠ ${n} file(s) waiting for a collision decision — downloads are BLOCKED until you decide.`;
+      $("#stallBanner").classList.add("show");
+    } else {
+      $("#stallBanner").classList.remove("show");
+    }
+    // v1.2.1 — page-pause button is a two-way door now: it reflects server
+    // state, so a paused page can be resumed without a server restart.
+    for (const t of state.tabs) {
+      const panel = findPanel(t.id);
+      const ppb = panel && panel.querySelector(".pause-page-btn");
+      if (ppb) {
+        const pp = (d.paused_tabs || []).includes(t.id);
+        ppb.textContent = pp ? "▶ Resume page" : "⏸ Pause page";
+        ppb.title = pp
+          ? "Resume this page's downloads (releases the page gate)"
+          : "Pause every download on this page (transfers suspend, queued jobs wait)";
+      }
+    }
+  } catch (e) {}
+}
+$("#globalPauseBtn").addEventListener("click", async () => {
+  const btn = $("#globalPauseBtn");
+  const resuming = btn.textContent.includes("Resume");
+  const d = await postControl(resuming ? "/api/jobs/resume-all" : "/api/jobs/pause-all", {});
+  if (!d || !d.ok) return toast(resuming ? "Resume all failed" : "Pause all failed", true);
+  toast(resuming ? `All downloads resumed — ${d.resumed} job(s) re-queued` : "All downloads paused — scheduler gated");
+  refreshControlState();
+});
+$("#globalStopBtn").addEventListener("click", async () => {
+  if (!confirm("Stop ALL downloads everywhere?\nEvery queued, running and waiting job will be cancelled.\nThis cannot be undone (existing files at destinations are never deleted).")) return;
+  const d = await postControl("/api/jobs/stop-all", {});
+  if (!d || !d.ok) return toast("Stop all failed", true);
+  toast(`Stopped — ${d.cancelled} job(s) cancelled`);
+  // Repaint every tab: cancelled jobs must not linger showing running progress.
+  for (const tab of state.tabs) await syncJobsForTab(tab);
+  render();
+  refreshControlState();
+});
+
+// ---------- F2 (v1.2) — per-job priority ----------
+async function setJobPriority(jobId, prio, selEl) {
+  const r = await fetch(`/api/jobs/${jobId}/priority`, {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({priority: prio})}).catch(() => null);
+  const d = r ? await r.json().catch(() => null) : null;
+  if (!d || !d.ok) {
+    toast("Priority update failed", true);
+    return;
+  }
+  for (const t of state.tabs) {
+    const job = t.jobs.get(jobId);
+    if (job) { job.priority = d.priority; break; }
+  }
+  if (selEl) {
+    selEl.classList.toggle("prio-high", d.priority > 0);
+    selEl.classList.toggle("prio-low", d.priority < 0);
+  }
+  toast(`Priority set: ${d.priority === 10 ? "High" : d.priority === 0 ? "Normal" : d.priority === -10 ? "Low" : d.priority}`);
+}
+
+// ---------- F3 (v1.2) — visible dest index ----------
+// Scan the destination against the listed repo files and badge every row.
+// READ-ONLY: never creates jobs, never writes. Run automatically after
+// Fetch files, and on demand via the per-panel "Re-index folder" button.
+async function indexScan(t, panel, opts) {
+  opts = opts || {};
+  const url = (t.url || "").trim() || panel.querySelector(".url-input").value.trim();
+  if (!url) return toast("Paste a repo URL first", true);
+  if (!t.files.length) return toast("Fetch files first", true);
+  const dest = panel.querySelector(".dest-input").value.trim()
+            || (state.settings && state.settings.default_dest) || "";
+  if (!dest) return toast("Set a destination directory to index the folder", true);
+  t.dest = dest;
+  const btn = panel.querySelector(".reindex-btn");
+  if (btn) { btn.disabled = true; btn.textContent = "Indexing…"; }
+  try {
+    const r = await fetch("/api/index/scan", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({url, dest, files: t.files.map(f => ({path: f.path})), token: getHfToken()})});
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error || "index scan failed");
+    t.index = d.badges || {};
+    t.flat = d.flat_collisions || [];
+    t.inventory = d.inventory || null;
+    t.invTime = Date.now();   // v1.2.2 — the inventory line is a snapshot; stamp when it was taken
+    render();
+    const flatN = (d.flat_collisions || []).length;
+    if (flatN) {
+      toast(`⚠ ${flatN} destination path collision(s) in the selection — files map to the same destination path; see the amber row warnings`, true);
+    } else if (!opts.quiet) {
+      // v1.2.1 — honest verdicts: the old toast counted only "identical" and
+      // could say "0 file(s) already downloaded" while collisions were present.
+      const vals = Object.values(t.index);
+      const cnt = k => vals.filter(x => x.kind === k).length;
+      const inv = t.inventory;
+      const invTxt = inv && !inv.error
+        ? ` · folder holds ${inv.total_files} file(s) / ${fmtGB(inv.total_bytes)}`
+        : "";
+      toast(`Folder indexed — ${cnt("identical")} identical · ${cnt("collision")} same-name-different · ${cnt("unverifiable")} unverifiable · ${cnt("missing")} not in folder${invTxt}`);
+    }
+  } catch (e) { toast(e.message, true); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = "Re-index folder"; } }
+}
+// v1.2.2 — the destination inventory line is a snapshot taken at Re-index time.
+// Refresh it (debounced) whenever a job finishes so it can't pose as current
+// while the folder is changing under it.
+let _invRefreshTimer = null;
+function scheduleInvRefresh(t) {
+  clearTimeout(_invRefreshTimer);
+  _invRefreshTimer = setTimeout(() => {
+    const panel = findPanel(t.id);
+    if (panel && !t._closed && t.files.length) indexScan(t, panel, {quiet: true});
+  }, 4000);
+}
+
+function wireTab(t, panel) {
+  panel.dataset.tab = t.id;
+  const urlInput = panel.querySelector(".url-input");
+  panel.querySelector(".fetch-btn").addEventListener("click", () => fetchFiles(t, panel));
+  urlInput.addEventListener("keydown", e => { if (e.key === "Enter") fetchFiles(t, panel); });
+  const destInput = panel.querySelector(".dest-input");
+  destInput.addEventListener("input", () => { t.dest = destInput.value; persist(); });
+  panel.querySelector(".browse-btn").addEventListener("click", () => openFolderPicker(destInput.value, v => { destInput.value = v; t.dest = v; persist(); }));
+  panel.querySelector(".open-btn").addEventListener("click", () => {
+    if (!t.dest) return toast("No destination set", true);
+    fetch("/api/open-folder", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({path: t.dest})})
+      .then(r => r.json()).then(d => toast(d.ok ? "Opened" : (d.error || "Failed"), !d.ok));
+  });
+  panel.querySelector(".start-btn").addEventListener("click", () => startDownload(t, panel));
+  // F1 (v1.2) — page-scoped pause/stop, scoped to this repo panel's jobs only.
+  panel.querySelector(".pause-page-btn").addEventListener("click", () => pagePause(t));
+  panel.querySelector(".stop-page-btn").addEventListener("click", () => pageStop(t));
+  // F3 (v1.2) — re-scan dest and refresh badges; creates no jobs.
+  panel.querySelector(".reindex-btn").addEventListener("click", () => indexScan(t, panel));
+  // F2 (v1.2) — page priority: stored for new jobs, applied to active jobs on change.
+  const pagePrio = panel.querySelector(".page-prio-sel");
+  pagePrio.value = String(t.priority ?? 0);
+  pagePrio.addEventListener("change", async () => {
+    t.priority = parseInt(pagePrio.value, 10);
+    persist();
+    const r = await fetch("/api/jobs/priority", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({tab: t.id, priority: t.priority})}).catch(() => null);
+    const d = r ? await r.json().catch(() => null) : null;
+    if (d && d.ok) toast(`Page priority: ${d.priority} applied to ${d.applied_to} active job(s)`);
+    else toast("Page priority update failed", true);
+  });
+  // F2 (v1.2) — per-job priority select (delegated: survives row rebuilds).
+  panel.addEventListener("change", e => {
+    const sel = e.target.closest("select.prio-sel");
+    if (!sel) return;
+    setJobPriority(sel.dataset.job, parseInt(sel.value, 10), sel);
+  });
+  // Delegated job-action listener — survives updateJobRow rebuilds and render() innerHTML injection.
+  panel.addEventListener("click", e => {
+    const btn = e.target.closest("button[data-job]");
+    if (!btn || !panel.contains(btn)) return;
+    const jobId = btn.dataset.job;
+    if (btn.classList.contains("pause-btn")) pauseJob(jobId);
+    else if (btn.classList.contains("play-btn")) resumeJob(jobId);
+    else if (btn.classList.contains("cancel-btn")) cancelJob(jobId);
+    else if (btn.classList.contains("retry-btn")) retryJob(jobId);
+    else if (btn.classList.contains("decision-btn")) openDecisionFor(jobId);
+  });
+  const master = panel.querySelector(".master-check");
+  master.addEventListener("change", () => {
+    if (master.checked) t.files.forEach(f => t.selected.add(f.path));
+    else t.selected.clear();
+    persist(); render();
+  });
+  panel.querySelectorAll(".file-check").forEach(cb => {
+    cb.addEventListener("change", () => {
+      const path = cb.closest(".file-row").dataset.path;
+      if (cb.checked) t.selected.add(path); else t.selected.delete(path);
+      persist(); updateTotalizer();
+    });
+  });
+}
+
+async function fetchFiles(t, panel) {
+  const url = panel.querySelector(".url-input").value.trim();
+  if (!url) return toast("Paste a repo URL", true);
+  t.url = url;
+  persist();
+  const btn = panel.querySelector(".fetch-btn");
+  btn.disabled = true; btn.textContent = "Fetching…";
+  try {
+    const r = await fetch("/api/repos/list", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({url, token: getHfToken()})});
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error || "list failed");
+    t.files = d.files;
+    t.selected = new Set(d.files.map(f => f.path));
+    persist();
+    render();
+    toast(`${d.files.length} files listed`);
+    // F3 (v1.2) — visible index at fetch time: badge every row against the
+    // dest folder (read-only scan; never creates jobs). Best-effort — a failed
+    // scan just means no badges, listing already succeeded.
+    await indexScan(t, panel, {quiet: true});
+  } catch (e) { toast(e.message, true); }
+  finally { btn.disabled = false; btn.textContent = "Fetch files"; }
+}
+
+async function startDownload(t, panel) {
+  if (t._starting) return;   // double-click guard — one POST /api/jobs in flight per tab (P3 surface)
+  if (!t.files.length) return toast("Fetch files first", true);
+  const selected = t.files.filter(f => t.selected.has(f.path));
+  if (!selected.length) return toast("Select at least one file", true);
+  const dest = panel.querySelector(".dest-input").value.trim();
+  if (!dest) return toast("Set a destination directory", true);
+  t.dest = dest; persist();
+  const btn = panel.querySelector(".start-btn");
+  t._starting = true;
+  if (btn) { btn.disabled = true; btn.textContent = "Starting…"; }
+  let d = null;
+  try {
+    const r = await fetch("/api/jobs", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({
+      url: t.url, tab_id: t.id, files: selected, dest, token: getHfToken(), priority: t.priority ?? 0
+    })});
+    d = await r.json();
+  } catch (e) {
+    toast("Start failed — network error", true);
+    return;
+  } finally {
+    t._starting = false;
+    if (btn) { btn.disabled = false; btn.textContent = "Download selected"; }
+  }
+  if (!d || !d.ok) return toast((d && d.error) || "start failed", true);
+  // D — free-space pre-check (warn-only): the batch still starts; we just tell
+  // the user the dest disk can't hold it all.
+  if (d.low_space) {
+    const w = d.low_space;
+    toast(`low free space: ${fmtGB(w.required)} needed, only ${fmtGB(w.free)} available — downloads will continue anyway`, true);
+  }
+  // B3 — if the backend resolved a different dest than what was typed (e.g. the
+  // Settings default was used because the field was empty), surface it.
+  if (d.dest && d.dest !== dest) toast(`using default destination: ${d.dest}`);
+  if (d.job_ids && d.job_ids.length === selected.length) {
+    d.job_ids.forEach((id, i) => {
+      const job = {id, path: selected[i].path, status: "queued", bytesDone: 0, size: selected[i].size,
+                   priority: t.priority ?? 0, prescan: null};
+      t.jobs.set(id, job);
+      subscribeJob(t, id, panel);
+    });
+    // F1 — the response may flag jobs parked on the collision gate; open
+    // the shared modal (one per batch) if so.
+    const waiting = (d.waiting_jobs || d.jobs || []).filter(j => j && j.status === "waiting_for_decision");
+    if (waiting.length) syncCollisionJobsFromServer(t);
+    render();
+    toast(`Started ${d.job_ids.length} download(s)`);
+  } else {
+    // Backend deduped/filtered the batch (job_ids no longer 1:1 with `selected`) —
+    // don't guess the pairing; re-sync this tab's jobs from the server.
+    await syncJobsForTab(t);
+    render();
+    toast("Some files were already queued — list resynced");
+  }
+}
+
+// Pull the server's job list for one tab and adopt it as the source of truth
+// (used when a POST /api/jobs response can't be paired 1:1 with the request,
+// and by the periodic reconciler — F4).
+async function syncJobsForTab(t) {
+  if (t._closed) return;   // K4 — closed tabs are never synced (reconciler skips them; this is the direct-call guard)
+  try {
+    const r = await fetch(`/api/jobs?tab=${encodeURIComponent(t.id)}`);
+    const d = await r.json();
+    if (!d.ok) return;
+    if (t._closed) return;   // K4 — tab closed while the fetch was in flight: do not adopt/subscribe for a dead tab
+    const live = new Set();
+    let vanished = false;
+    for (const j of d.jobs || []) {
+      live.add(j.id);
+      const prev = t.jobs.get(j.id);
+      // F4 — adopt server truth and REPAINT: adopting a status without
+      // repainting leaves the row lying (stuck "queued"/"disconnected").
+      const statusChanged = !prev || prev.status !== j.status || (prev.error || null) !== (j.error || null);
+      // v1.2.2 — progress-only changes must repaint too. Before this, rows
+      // repainted ONLY on status/error changes; live progress came exclusively
+      // from the per-job SSE stream, and with ES_MAX=4 global streams + the
+      // browser's ~6-connection cap a big batch starves most of them — rows
+      // then froze at "0 B / 0%" while the server kept downloading.
+      const progressChanged = !!prev && (prev.bytesDone !== (j.bytes_done || 0) || (prev.attempts || 0) !== (j.attempts || 0));
+      t.jobs.set(j.id, {id: j.id, path: j.path, status: j.status, bytesDone: j.bytes_done || 0,
+                        size: j.size || 0, error: j.error || null,
+                        priority: j.priority ?? 0, prescan: j.prescan || null,
+                        skipped: !!(prev && prev.skipped) || !!j.skipped,
+                        attempts: j.attempts || 0,
+                        lastActivity: j.last_activity || 0, phase: j.phase || "",
+                        _es: prev && prev._es,
+                        _lastSpeed: prev ? prev._lastSpeed : undefined,
+                        _prevBytesAt: prev ? prev._prevBytesAt : undefined,
+                        _prevBytes: prev ? prev._prevBytes : undefined});
+      const job = t.jobs.get(j.id);
+      const terminal = TERMINAL_STATUS.has(j.status);
+      // v1.2.2 — client-side speed derived from reconciler deltas when no SSE
+      // stream is delivering events (ES-driven speed wins when a stream is live).
+      if (!terminal && !job._es && j.status === "running") {
+        const nowS = Date.now() / 1000;
+        if (job._prevBytesAt === undefined) { job._prevBytesAt = nowS; job._prevBytes = job.bytesDone; }
+        const dt = nowS - job._prevBytesAt;
+        if (dt >= 2) {
+          job._lastSpeed = job.bytesDone > (job._prevBytes || 0) ? (job.bytesDone - job._prevBytes) / dt : 0;
+          job._prevBytesAt = nowS; job._prevBytes = job.bytesDone;
+        }
+      }
+      if (terminal && job._es) closeJobEs(job);   // terminal truth — no stream to keep
+      if (!terminal && !(prev && prev._es)) subscribeJob(t, j.id, findPanel(t.id));
+      // v1.2.2 — repaint on status/error change, any progress change, or every
+      // sweep for running rows (keeps the stall chip + speed honest without SSE)
+      if (statusChanged || progressChanged || (!terminal && j.status === "running")) updateJobRow(t, job);
+    }
+    for (const [id, job] of [...t.jobs]) {
+      if (!live.has(id)) { closeJobEs(job); t.jobs.delete(id); vanished = true; }
+    }
+    syncCollisionJobsFromServer(t);   // F3 — surface parked jobs on reload / reconcile
+    if (vanished) render();   // rows for vanished jobs must not linger as fake "running" rows
+  } catch (e) {}
+}
+
+// F4 — periodic reconciliation. SSE is best-effort: a subscription can race job
+// completion, a duplicate can be rejected before our stream opens, a throttled
+// tab can miss events. While ANY job in a tab is non-terminal client-side, poll
+// the server's job list and adopt truth so missed events self-heal instead of
+// leaving rows stuck at "disconnected"/"queued". Skips fully-terminal tabs, so
+// an idle UI issues no extra requests.
+const RECON_MS = 5000;
+async function reconcileAllTabs() {
+  for (const t of state.tabs) {
+    if (!t.jobs.size || t._reconciling) continue;
+    let active = false;
+    for (const job of t.jobs.values()) if (!TERMINAL_STATUS.has(job.status)) { active = true; break; }
+    if (!active) continue;
+    t._reconciling = true;
+    try { await syncJobsForTab(t); } catch (e) {}
+    finally { t._reconciling = false; }
+  }
+}
+setInterval(() => { reconcileAllTabs(); }, RECON_MS);
+
+// ---------- SSE subscriptions ----------
+// One EventSource per job, but browsers cap ~6 concurrent connections per host
+// over HTTP/1.1 — a 26-file batch would open 26 streams and starve both the
+// subscription queue and normal /api traffic. Keep at most ES_MAX live streams
+// (under the browser cap so a slot stays free for API calls), queue the rest
+// locally, and promote a waiting subscription whenever a slot frees.
+const ES_MAX = 4;
+const TERMINAL_STATUS = new Set(["done", "failed", "cancelled"]);
+let esLive = 0;            // live EventSources currently holding a slot
+let _lowSpaceToastAt = 0;  // D — dedupe window for low-space toasts (ms epoch)
+const esPending = [];      // [{t, jobId}] waiting for a slot
+
+function releaseEs(es) {
+  if (!es) return;
+  if (es._slot) { es._slot = false; esLive--; }
+  es.close();
+  pumpEsQueue();
+}
+function closeJobEs(job) {
+  if (!job || !job._es) return;
+  const es = job._es;
+  job._es = null;
+  releaseEs(es);
+}
+function pumpEsQueue() {
+  while (esLive < ES_MAX && esPending.length) {
+    const item = esPending.shift();
+    const job = item.t.jobs.get(item.jobId);
+    // Vanished / terminal / already streaming while queued — drop, no slot used.
+    if (!job) continue;
+    if (job._es) continue;
+    // F4 — terminal while queued: the row must show the terminal truth, not a
+    // silent drop that leaves it stuck at "queued"/"disconnected".
+    if (TERMINAL_STATUS.has(job.status)) { updateJobRow(item.t, job); continue; }
+    openJobEs(item.t, item.jobId);
+  }
+}
+
+function subscribeJob(t, jobId, panel) {
+  const job = t.jobs.get(jobId);
+  if (!job) return;
+  if (job._es) closeJobEs(job);                    // replace any existing stream
+  if (TERMINAL_STATUS.has(job.status)) return;     // terminal job — nothing to watch
+  if (esLive < ES_MAX) openJobEs(t, jobId);
+  else if (!esPending.some(p => p.jobId === jobId)) esPending.push({t, jobId});
+}
+
+// F4 — resolve a job's true status from the server before any stream error
+// paints "disconnected". Returns true when server truth was applied (terminal
+// status adopted and row repainted, or job vanished and row removed) — the
+// caller must NOT paint a stale mark in that case. Returns false when the job
+// is still running server-side or the server is unreachable (stale mark stays
+// honest; EventSource reconnects).
+async function resolveJobTruth(t, jobId) {
+  let d = null;
+  let status = 0;
+  try {
+    const r = await fetch(`/api/jobs/${jobId}`);
+    status = r.status;
+    d = await r.json();
+  } catch (e) { return false; }   // unreachable — "disconnected" is the honest picture
+  if (!d || !d.ok) {
+    if (status === 404) {
+      // Job vanished server-side (restart/cleanup) — drop the lying row.
+      const job = t.jobs.get(jobId);
+      if (job) { closeJobEs(job); t.jobs.delete(jobId); render(); }
+      return true;
+    }
+    return false;
+  }
+  const job = t.jobs.get(jobId);
+  if (!job) return false;
+  if (!TERMINAL_STATUS.has(d.status)) return false;   // still running — keep watching
+  if (job.status === d.status && (job.error || null) === (d.error || null)) return true;
+  job.status = d.status;
+  job.error = d.error || null;
+  job.bytesDone = d.bytes_done || job.bytesDone;
+  closeJobEs(job);          // terminal — stop the reconnect loop over a dead stream
+  updateJobRow(t, job);     // repaint: "failed — <server error>", Cancel → Retry
+  return true;
+}
+
+function openJobEs(t, jobId) {
+  const job = t.jobs.get(jobId);
+  if (!job || job._es || TERMINAL_STATUS.has(job.status)) return;
+  const es = new EventSource(`/api/jobs/${jobId}/events`);
+  es._slot = true;
+  esLive++;
+  job._es = es;
+  es.onmessage = e => {
+    const evt = JSON.parse(e.data);
+    const job = t.jobs.get(jobId);
+    if (!job) { releaseEs(es); return; }
+    if (evt.type === "progress") {
+      job.bytesDone = evt.downloaded; job.size = evt.size || job.size;
+      if (job.status === "queued" || job.status === "running") job.status = "running";
+      job._lastSpeed = evt.speed || 0;
+    } else if (evt.type === "file_done") {
+      job.status = "done"; job.bytesDone = evt.bytes;
+      if (evt.skipped) job.skipped = true;   // F2: "already downloaded — skipped"
+      closeJobEs(job);
+      scheduleInvRefresh(t);   // v1.2.2 — the dest inventory snapshot just went stale
+    }
+    else if (evt.type === "file_failed") { job.status = "failed"; if (evt.error) job.error = evt.error; closeJobEs(job); scheduleInvRefresh(t); }
+    else if (evt.type === "done") { job.status = evt.status || job.status; closeJobEs(job); }
+    else if (evt.type === "file_retry") { job.status = "retrying"; }
+    else if (evt.type === "low_space") {
+      // D — free-space warning (never blocks the job): toast once per 60s
+      // window so a batch of queued jobs doesn't spam the user.
+      const now = Date.now();
+      if (now - _lowSpaceToastAt > 60000) {
+        _lowSpaceToastAt = now;
+        toast(`low disk space: ~${fmtGB(evt.required)} needed, ${fmtGB(evt.free)} free — continuing`, true);
+      }
+    }
+    else if (evt.type === "paused") { job.status = "paused"; }
+    else if (evt.type === "resumed") { job.status = evt.status || "queued"; }
+    else if (evt.type === "collision") {
+      // F2 — collision gate fired: job parks, modal row queued.
+      job.status = "waiting_for_decision";
+      job.decision = null;
+      queueCollisionRow(t, job, evt);
+      if (!collisionOpen) openCollisionModal();   // F1 — one modal per batch
+    }
+    else if (evt.type === "status") { job.status = evt.status; if (TERMINAL_STATUS.has(job.status)) closeJobEs(job); }
+    updateJobRow(t, job, null);   // panel param is dead — updateJobRow re-fetches the live panel
+  };
+  es.onerror = async () => {
+    const job = t.jobs.get(jobId);
+    // Stream no longer ours (job removed / replaced / closed on terminal):
+    // free the slot silently — never paint a healthy panel.
+    if (!job || job._es !== es) { releaseEs(es); return; }
+    // Clean terminal end: the server closes the stream after a terminal status;
+    // do not show "disconnected" over a finished job.
+    if (TERMINAL_STATUS.has(job.status)) { closeJobEs(job); return; }
+    // F4 — resolve the server's truth BEFORE painting "disconnected": a job
+    // that failed while our stream wasn't delivering (duplicate-rejected
+    // before subscribe, missed event, reconnect gap) must end up showing its
+    // real terminal status, never a stale mark over a live Cancel button.
+    if (await resolveJobTruth(t, jobId)) return;
+    // Post-await re-check: the stream may have been replaced or the job may
+    // have reached terminal while the fetch was in flight.
+    const job2 = t.jobs.get(jobId);
+    if (!job2 || job2._es !== es) { releaseEs(es); return; }
+    if (TERMINAL_STATUS.has(job2.status)) { closeJobEs(job2); return; }
+    // Scope the stale mark to THIS job's row only (was: every non-terminal row).
+    const livePanel = findPanel(t.id);
+    if (!livePanel) return;
+    for (const r of livePanel.querySelectorAll(".file-row")) {
+      if (r.dataset.path !== job2.path) continue;
+      const statusEl = r.querySelector(".status");
+      if (statusEl) { statusEl.textContent = "disconnected — refresh?"; statusEl.classList.add("stale-err"); }
+      break;
+    }
+    // Stay open: EventSource auto-reconnects, and updateJobRow clears the mark
+    // as soon as events flow again.
+  };
+}
+
+function updateJobRow(t, job, panel) {
+  const panelEl = findPanel(t.id);
+  if (!panelEl) return;
+  let row = null;
+  for (const r of panelEl.querySelectorAll(".file-row")) if (r.dataset.path === job.path) { row = r; break; }
+  if (!row) return;
+  const statusEl = row.querySelector(".status");
+  statusEl.classList.remove("stale-err");   // events flowing again — clear any disconnect mark
+  const bar = row.querySelector(".bar > div");
+  const pct = job.size ? Math.min(100, (job.bytesDone / job.size) * 100) : 0;
+  bar.style.width = pct + "%";
+  row.classList.toggle("done", job.status === "done");
+  row.classList.toggle("failed", job.status === "failed");
+  statusEl.dataset.status = job.status;
+  statusEl.classList.toggle("waiting", job.status === "waiting_for_decision");
+  statusEl.classList.toggle("skipped", !!(job.status === "done" && job.skipped));
+  const pathDiv = row.querySelector(".path");
+  const existing = pathDiv.querySelector(".row-actions");
+  if (existing) existing.remove();
+  const terminal = job.status === "done" || job.status === "failed" || job.status === "cancelled";
+  if (!terminal) {
+    const span = document.createElement("span");
+    span.className = "row-actions";
+    if (job.status === "paused") {
+      const pb = document.createElement("button");
+      pb.className = "small play-btn"; pb.dataset.job = job.id; pb.textContent = "Play";
+      span.appendChild(pb);
+    } else if (job.status === "waiting_for_decision") {
+      // F2 — parked on the collision gate; Pause/Cancel stay live so the
+      // user can park the whole batch without answering every file.
+      // v1.2.1 — Decision button: the deterministic re-open path for the
+      // collision modal (gap 1b — after dismissal, parked jobs went invisible).
+      const db = document.createElement("button");
+      db.className = "small decision-btn"; db.dataset.job = job.id; db.textContent = "Decision";
+      span.appendChild(db);
+      const pb = document.createElement("button");
+      pb.className = "small pause-btn"; pb.dataset.job = job.id; pb.textContent = "Pause";
+      span.appendChild(pb);
+    } else if (job.status === "running" || job.status === "retrying") {
+      const pb = document.createElement("button");
+      pb.className = "small pause-btn"; pb.dataset.job = job.id; pb.textContent = "Pause";
+      span.appendChild(pb);
+    }
+    const cb = document.createElement("button");
+    cb.className = "small cancel-btn"; cb.dataset.job = job.id; cb.textContent = "Cancel";
+    span.appendChild(cb);
+    pathDiv.appendChild(span);
+  } else if (job.status === "failed" || job.status === "cancelled") {
+    const span = document.createElement("span");
+    span.className = "row-actions";
+    const rb = document.createElement("button");
+    rb.className = "small retry-btn"; rb.dataset.job = job.id; rb.textContent = "Retry";
+    span.appendChild(rb);
+    pathDiv.appendChild(span);
+  }
+  // F3/F2 (v1.2) — dest badges and priority selects belong to active jobs only;
+  // a terminal status text ("done", "cancelled", "failed — …") carries the truth.
+  if (terminal) {
+    const bEl = pathDiv.querySelector(".dl-badge");
+    if (bEl) bEl.remove();
+    const pEl = pathDiv.querySelector("select.prio-sel");
+    if (pEl) pEl.remove();
+  }
+  if (job.status === "running" || job.status === "retrying") {
+    const speed = job._lastSpeed || 0;
+    const remaining = job.size - job.bytesDone;
+    const eta = speed > 0 && remaining > 0 ? ` · ETA ${fmtETA(Math.ceil(remaining / speed))}` : "";
+    // v1.2.2 — honest live-state chip: retry count + stall age. The server now
+    // auto-fails a job with no activity for 180s (stall watchdog), so a chip
+    // at 60s tells the user what is happening before that.
+    let warn = "";
+    if (job.attempts > 0) warn += ` · retry #${job.attempts}`;
+    if (job.lastActivity) {
+      const age = Math.floor(Date.now() / 1000 - job.lastActivity || 0);
+      if (age > 60 && speed <= 0) warn += ` · ⚠ no progress for ${age}s (auto-fails at 180s)`;
+    }
+    statusEl.textContent = `${fmtGB(job.bytesDone)} / ${fmtGB(job.size)} · ${pct.toFixed(0)}% · ${fmtSpeed(speed)}${eta}${warn}`;
+  } else if (job.status === "waiting_for_decision") {
+    // F2 — parked on the collision gate; pause/cancel stay enabled.
+    statusEl.textContent = "⚠ decision needed — downloads blocked";
+  } else if (job.status === "failed" && job.error) {
+    statusEl.textContent = `failed — ${job.error}`;
+  } else if (job.status === "done" && job.skipped) {
+    statusEl.textContent = "already downloaded — skipped";
+  } else {
+    statusEl.textContent = job.status;
+  }
+}
+
+// ---------- folder picker ----------
+let pickerCb = null;
+let pickerPath = "";
+let pickerOk = false;   // true only when the currently displayed listing loaded successfully
+
+async function openFolderPicker(current, cb, title) {
+  pickerCb = cb;
+  pickerPath = current || "";
+  pickerOk = false;
+  $("#modalPathInput").value = current || "";
+  $("#modalTitle").textContent = title || "Browse for destination";
+  $("#modal").classList.add("open");
+  $("#modalBackdrop").classList.add("open");
+  await loadPicker(pickerPath);
+}
+
+async function loadPicker(path) {
+  let d = null;
+  let status = 0;
+  try {
+    const r = await fetch("/api/browse?path=" + encodeURIComponent(path || ""));
+    status = r.status;
+    d = await r.json();
+  } catch (e) {}
+  pickerOk = !!(d && d.ok);
+  if (!pickerOk) {
+    // F-P4 — folder not found: fall back to the HOME listing instead of a
+    // dead-end error state. The 403 allowlist denial (D10 security boundary)
+    // stays an error, so only the 400 not-found case navigates home. The
+    // `path !== ""` guard prevents a retry loop if home itself fails.
+    if (status === 400 && d && d.error === "path does not exist" && path !== "") {
+      toast(`Folder not found (${escapeHtml(path)}) — showing home`);
+      return loadPicker("");
+    }
+    // Explicit failure state — never leave a stale listing that Select could confirm.
+    pickerPath = path || "";
+    $("#modalCrumbs").innerHTML = "";
+    $("#modalRoots").innerHTML = "";
+    $("#modalEntries").innerHTML = `<div style="padding:8px;color:var(--err);">${escapeHtml((d && d.error) || "browse failed")}</div>`;
+    toast((d && d.error) || "browse failed", true);
+    return;
+  }
+  // F-P1 — the resolved path is displayed by the breadcrumb + listing only;
+  // the input keeps the user's own typed text (never echoed back from the
+  // server). pickerPath remains the canonical selection for Select.
+  pickerPath = d.path;
+  // Crumbs — split on / or \ so Windows paths (C:\Users\name) render correctly.
+  const crumbs = $("#modalCrumbs");
+  crumbs.innerHTML = "";
+  const addCrumb = (label, target) => {
+    const b = document.createElement("button");
+    b.textContent = label;
+    b.addEventListener("click", () => loadPicker(target));
+    crumbs.appendChild(b);
+  };
+  const segs = d.path.split(/[\/\\]/).filter(Boolean);
+  const drive = /^([A-Za-z]:)[\/\\]/.exec(d.path);
+  if (drive) {
+    let cur = drive[1] + "\\";
+    addCrumb(cur, cur);
+    for (let i = 1; i < segs.length; i++) { cur += "\\" + segs[i]; addCrumb(segs[i], cur); }
+  } else {
+    addCrumb("/", "/");
+    let cur = "";
+    for (const p of segs) { cur += "/" + p; addCrumb(p, cur); }
+  }
+  // Navigation roots (drive letters on Windows; / + home elsewhere) — escapes
+  // dead ends like a drive root, where ".." has nowhere left to go.
+  const roots = $("#modalRoots");
+  roots.innerHTML = "";
+  if ((d.roots || []).length) {
+    const lbl = document.createElement("span");
+    lbl.className = "meta";
+    lbl.style.alignSelf = "center";
+    lbl.textContent = "Jump to:";
+    roots.appendChild(lbl);
+    for (const rp of d.roots) {
+      const b = document.createElement("button");
+      b.textContent = rp;
+      b.title = rp;
+      b.addEventListener("click", () => loadPicker(rp));
+      roots.appendChild(b);
+    }
+  }
+  const entries = $("#modalEntries");
+  entries.innerHTML = "";
+  if (d.parent) {
+    const up = document.createElement("div");
+    up.className = "entry dir";
+    up.textContent = "..";
+    up.addEventListener("click", () => loadPicker(d.parent));
+    entries.appendChild(up);
+  }
+  for (const e of d.entries) {
+    const el = document.createElement("div");
+    el.className = "entry " + (e.is_dir ? "dir" : "file");
+    el.textContent = e.name;
+    if (e.is_dir) el.addEventListener("click", () => loadPicker(e.path));
+    entries.appendChild(el);
+  }
+}
+
+function pickerGo() {
+  const v = $("#modalPathInput").value.trim();
+  if (!v) return toast("Type a path first", true);
+  loadPicker(v);
+}
+// F-P3 — Browse: always-works safe fallback that resets the picker to the
+// HOME directory listing (empty path = server-side home default). Also clears
+// the user's typed text, since this is a reset action.
+function pickerBrowse() {
+  $("#modalPathInput").value = "";
+  loadPicker("");
+}
+$("#modalGo").addEventListener("click", pickerGo);
+$("#modalBrowse").addEventListener("click", pickerBrowse);
+$("#modalPathInput").addEventListener("keydown", e => { if (e.key === "Enter") pickerGo(); });
+
+$("#modalSelect").addEventListener("click", () => {
+  if (!pickerOk) return toast("Folder failed to load — navigate somewhere valid first", true);
+  if (pickerCb) pickerCb(pickerPath);
+  closeModal();
+});
+$("#modalCancel").addEventListener("click", closeModal);
+// ---- updates modal ----
+async function openUpdatesModal() {
+  $("#updatesBackdrop").classList.add("open");
+  $("#updatesModal").classList.add("open");
+  const body = $("#updatesBody"); body.innerHTML = "Loading…"; $("#updatesDownloadBtn").style.display = "none";
+  let r, d;
+  try { r = await fetch("/api/manifest/check", {method:"POST"}); d = await r.json(); } catch (e) { body.innerHTML = `<div class="note">Check failed: ${escapeHtml(String(e))}</div>`; return; }
+  if (!d || !d.ok) { body.innerHTML = `<div class="note">${escapeHtml((d && d.error) || "check failed")}</div>`; return; }
+  const rows = d.files || [];
+  if (!rows.length) { body.innerHTML = '<div class="note">Manifest is empty or nothing to check — download something first, then re-check.</div>'; return; }
+  const html = [`<table><thead><tr><th>File</th><th>Status</th><th>Local size</th><th>Site size</th></tr></thead><tbody>`];
+  let newCount = 0;
+  for (const row of rows) {
+    if (row.status === "new_version") newCount++;
+    html.push(`<tr><td title="${escapeAttr(row.repo_type)}/${escapeAttr(row.repo_id)}/${escapeAttr(row.path)}">${escapeHtml(row.path)}</td><td>${escapeHtml(row.status)}</td><td>${fmtGB(row.local_size)}</td><td>${fmtGB(row.site_size || 0)}</td></tr>`);
+  }
+  html.push('</tbody></table>');
+  body.innerHTML = html.join("");
+  if (newCount > 0) { $("#updatesDownloadBtn").style.display = "inline-block"; }
+}
+async function downloadNewVersions() {
+  let r, d;
+  try { r = await fetch("/api/manifest/check", {method:"POST"}); d = await r.json(); } catch (e) { return; }
+  const newRows = ((d && d.files) || []).filter(row => row.status === "new_version");
+  if (!newRows.length) { toast("No new versions found"); return; }
+  const t = activeTab();
+  let destHintShown = false;
+  for (const row of newRows) {
+    const payload = {repo_type: row.repo_type, repo_id: row.repo_id, path: row.path, tab_id: t ? t.id : ""};
+    if (row.site_size != null) payload.size = row.site_size;  // live site size beats the (stale) manifest size
+    const r2 = await fetch("/api/download-file", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload)});
+    let d2 = null;
+    try { d2 = await r2.json(); } catch (e) {}
+    if (!d2 || !d2.ok) { toast(`Failed to queue ${row.path}`, true); continue; }
+    // B3 — the user typed no destination for this flow; if the backend fell
+    // back to the Settings default, say so once (first file only).
+    if (!destHintShown && d2.dest && t && !t.dest) { destHintShown = true; toast(`using default destination: ${d2.dest}`); }
+    if (t && d2.job_ids && d2.job_ids[0]) {
+      // Track the queued job so its row (if this tab lists the file) shows progress/errors.
+      const job = {id: d2.job_ids[0], path: row.path, status: "queued", bytesDone: 0, size: row.site_size || 0, error: null};
+      t.jobs.set(job.id, job);
+      subscribeJob(t, job.id, findPanel(t.id));
+    }
+  }
+  render();
+  closeUpdatesModal(); toast(newRows.length + " new version(s) queued");
+}
+function closeUpdatesModal() { $("#updatesBackdrop").classList.remove("open"); $("#updatesModal").classList.remove("open"); }
+$("#checkUpdatesBtn").addEventListener("click", openUpdatesModal);
+$("#loadManifestBtn").addEventListener("click", () => {
+  openFolderPicker((state.settings && state.settings.default_dest) || "", v => {
+    // The picker returns a directory; the manifest file lives inside it.
+    const path = v.replace(/[\/\\]+$/, "") + "/manifest.json";
+    fetch("/api/manifest/load", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({path})})
+      .then(r => r.json())
+      .then(d => toast(d && d.ok ? `Loaded manifest (${d.entries || 0} entries)` : ((d && d.error) || "Load failed"), !(d && d.ok)));
+  }, "Load manifest — pick the folder containing manifest.json");
+});
+$("#updatesCloseBtn").addEventListener("click", closeUpdatesModal);
+$("#updatesBackdrop").addEventListener("click", closeUpdatesModal);
+$("#updatesDownloadBtn").addEventListener("click", downloadNewVersions);
+
+// ---------- collision modal ----------
+// ONE modal per BATCH, not per file. Rows accumulate from SSE `collision`
+// events (F2 parks the job in waiting_for_decision); decisions are POSTed
+// per job (or one apply_to_all call when the global select is set).
+// "Cancel batch" cancels every parked job — safe per spec B4: the server's
+// pre-write cancel path never deletes the user's file.
+const collisionQueue = [];   // pending rows not yet resolved
+let collisionOpen = false;   // modal currently visible
+
+function truncSha(s) { return s ? String(s).slice(0, 12) + "…" : "—"; }
+
+function queueCollisionRow(t, job, evt) {
+  const existing = evt.existing || {};
+  const incoming = evt.incoming || {};
+  const row = {
+    jobId: job.id, t, path: evt.path || job.path,
+    localSize: existing.size ?? job.size ?? null,
+    localSha: existing.sha256 || existing.git_sha1 || null,
+    incSize: incoming.size ?? null,
+    incSha: incoming.sha256 || incoming.git_sha1 || null,
+    verified: !!evt.verified,
+    choice: "", done: false,
+  };
+  if (collisionQueue.some(r => r.jobId === row.jobId)) return;
+  collisionQueue.push(row);
+  if (collisionOpen) renderCollisionRows();
+}
+
+function openCollisionModal() {
+  collisionOpen = true;
+  $("#collisionBackdrop").classList.add("open");
+  $("#collisionModal").classList.add("open");
+  renderCollisionRows();
+}
+
+function closeCollisionModal() {
+  collisionOpen = false;
+  $("#collisionBackdrop").classList.remove("open");
+  $("#collisionModal").classList.remove("open");
+}
+
+function renderCollisionRows() {
+  const body = $("#collisionBody");
+  if (!collisionQueue.length) {
+    body.innerHTML = '<div class="note">No collisions pending.</div>';
+    $("#collisionMeta").textContent = "Nothing to decide.";
+    return;
+  }
+  const html = ['<table><thead><tr><th>File</th><th>Local size / sha</th><th>Incoming size / sha</th><th></th><th>Decision</th></tr></thead><tbody>'];
+  for (const r of collisionQueue) {
+    const badge = r.verified
+      ? '<span class="coll-badge">verified</span>'
+      : '<span class="coll-badge warn" title="cannot verify upstream — decide anyway">⚠ cannot verify upstream — decide anyway</span>';
+    html.push(`<tr data-job="${escapeAttr(r.jobId)}">
+      <td title="${escapeAttr(r.path)}">${escapeHtml(r.path)}</td>
+      <td>${r.localSize != null ? fmtGB(r.localSize) : "—"} <span class="sha">${truncSha(r.localSha)}</span></td>
+      <td>${r.incSize != null ? fmtGB(r.incSize) : "—"} <span class="sha">${truncSha(r.incSha)}</span></td>
+      <td>${badge}</td>
+      <td><select class="coll-choice" data-job="${escapeAttr(r.jobId)}">
+        <option value="">—</option>
+        <option value="keep_both">Keep both</option>
+        <option value="overwrite">Overwrite</option>
+        <option value="ignore">Ignore update</option>
+      </select></td>
+    </tr>`);
+  }
+  html.push('</tbody></table>');
+  body.innerHTML = html.join("");
+  const unverifiable = collisionQueue.filter(r => !r.verified).length;
+  $("#collisionMeta").textContent = `${collisionQueue.length} file(s) need a decision` + (unverifiable ? ` — ${unverifiable} unverifiable` : "") + ".";
+}
+
+async function postDecision(jobId, choice) {
+  const r = await fetch(`/api/jobs/${jobId}/decision`, {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({choice}),
+  }).catch(() => null);
+  if (!r || !r.ok) { toast(`Decision failed — HTTP ${r ? r.status : "network error"} — job still waiting; retry?`, true); return false; }
+  return true;
+}
+
+// F3 — surface the decision, then the job resumes (server-driven SSE takes
+// the row back to normal progress on the next event).
+async function applyCollisionDecisions() {
+  const global = $("#collisionApplyAll").value;
+  const rows = collisionQueue.filter(r => !r.done);
+  if (!rows.length) { closeCollisionModal(); return; }
+  let failed = false;
+  if (global) {
+    // One apply_to_all call covers the batch (server fans it out, spec B2).
+    const r = await fetch(`/api/jobs/${rows[0].jobId}/decision`, {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({choice: global, apply_to_all: true}),
+    }).catch(() => null);
+    if (!r || !r.ok) { failed = true; toast(`Decision failed — HTTP ${r ? r.status : "network error"} — jobs still waiting; retry?`, true); }
+  } else {
+    const missing = rows.filter(r => !r.choice);
+    if (missing.length) { toast(`Pick a decision for every file (or use Apply-to-all) — ${missing.length} missing`, true); return; }
+    for (const r of rows) {
+      if (await postDecision(r.jobId, r.choice)) r.done = true; else failed = true;
+    }
+  }
+  if (failed) return;   // keep the modal open so the user can retry
+  for (const r of rows) { r.done = true; r.choice = ""; }
+  collisionQueue.length = 0;
+  closeCollisionModal();
+  $("#collisionApplyAll").value = "";
+  toast("Decisions applied — resuming downloads");
+}
+
+async function cancelCollisionBatch() {
+  const rows = collisionQueue.filter(r => !r.done);
+  let failed = 0;
+  for (const r of rows) {
+    const resp = await fetch(`/api/jobs/${r.jobId}/cancel`, {method: "POST"}).catch(() => null);
+    if (resp && resp.ok) {
+      r.done = true;
+      const job = r.t.jobs.get(r.jobId);
+      if (job) { job.status = "cancelled"; closeJobEs(job); updateJobRow(r.t, job); }
+    } else failed++;
+  }
+  for (let i = collisionQueue.length - 1; i >= 0; i--) if (collisionQueue[i].done) collisionQueue.splice(i, 1);
+  if (!collisionQueue.length) closeCollisionModal(); else renderCollisionRows();
+  if (failed) toast(`Cancel failed for ${failed} job(s)`, true);
+  else toast("Batch cancelled — pre-existing files untouched");
+}
+
+// Sync waiting jobs discovered via GET /api/jobs (reconciler or page reload)
+// into the queue, so decisions can be answered from a fresh tab.
+function syncCollisionJobsFromServer(t) {
+  let dirty = false;
+  for (const job of t.jobs.values()) {
+    if (job.status === "waiting_for_decision" && !collisionQueue.some(r => r.jobId === job.id)) {
+      queueCollisionRow(t, job, {path: job.path, verified: false});
+      dirty = true;
+    }
+  }
+  if (dirty && !collisionOpen) openCollisionModal();
+}
+
+// v1.2.1 — deterministic recovery path (Archer gap 1b): after the modal was
+// dismissed, parked jobs went invisible — the queue still held the rows but
+// nothing re-opened the modal, and retry/re-index/resume were all no-ops.
+// The per-row Decision button and the stall banner re-open it directly; if
+// the queue lost the row (server restart), re-sync from the server first.
+function openDecisionFor(jobId) {
+  if (collisionQueue.some(r => r.jobId === jobId)) { openCollisionModal(); return; }
+  for (const t of state.tabs) {
+    const job = t.jobs.get(jobId);
+    if (job && job.status === "waiting_for_decision") {
+      syncCollisionJobsFromServer(t);   // queues the row and opens the modal
+      if (collisionQueue.some(r => r.jobId === jobId)) return;
+    }
+  }
+  toast("That job is no longer waiting for a decision", true);
+}
+
+$("#collisionApplyBtn").addEventListener("click", applyCollisionDecisions);
+$("#collisionCancelBatchBtn").addEventListener("click", cancelCollisionBatch);
+$("#collisionBackdrop").addEventListener("click", closeCollisionModal);
+// v1.2.1 — banner "Review decisions": re-open the collision modal for whatever
+// is parked (queue first; if rows were lost, re-sync from the server).
+$("#stallBannerBtn").addEventListener("click", async () => {
+  if (collisionQueue.length) { openCollisionModal(); return; }
+  for (const t of state.tabs) await syncJobsForTab(t);
+  if (collisionQueue.length) openCollisionModal();
+  else toast("No jobs are waiting for a decision right now");
+});
+// capture per-row choices before the modal is torn down
+$("#collisionBody").addEventListener("change", e => {
+  const sel = e.target.closest(".coll-choice");
+  if (!sel) return;
+  const row = collisionQueue.find(r => r.jobId === sel.dataset.job);
+  if (row) row.choice = sel.value;
+});
+
+$("#modalBackdrop").addEventListener("click", closeModal);
+function closeModal() { $("#modal").classList.remove("open"); $("#modalBackdrop").classList.remove("open"); pickerCb = null; }
+
+// ---------- settings ----------
+// D10 — the server now redacts hf_token in GET/PUT /api/settings responses
+// (returns "\n\n****"). The client keeps its own copy in localStorage for API
+// auth; the settings drawer prefills from that copy, never from the server.
+const TOKEN_REDACTED = "\n\n****";
+function getHfToken() {
+  const v = localStorage.getItem("hfharvester.hfToken");
+  if (v) return v;
+  const st = state.settings;
+  if (st && st.hf_token && st.hf_token !== TOKEN_REDACTED) return st.hf_token;
+  return "";
+}
+function openSettings() {
+  const s = state.settings;
+  const kbps = s.bandwidth_kbps || 0;
+  const unit = kbps >= 1024 ? "MB/s" : "KB/s";
+  $("#setBandwidthUnit").value = unit;
+  $("#setBandwidth").value = kbps ? (unit === "MB/s" ? (kbps / 1024) : kbps) : "";
+  const rd = s.retry_delay ?? 10;
+  const sel = $("#setRetryDelay");
+  const opts = [...sel.options].map(o => o.value);
+  if (opts.includes(String(rd))) { sel.value = String(rd); $("#setRetryDelayCustom").style.display = "none"; }
+  else { sel.value = "custom"; $("#setRetryDelayCustom").style.display = "block"; $("#setRetryDelayCustom").value = rd; }
+  $("#setMaxRetries").value = s.max_retries ?? 5;
+  $("#setMaxConcurrent").value = s.max_concurrent ?? 3;
+  $("#setSegmentsPerFile").value = s.segments_per_file ?? 4;
+  // D10: prefill from the client-side copy only; when the server says a token
+  // is set but we have no copy, show a hint instead of the redaction marker.
+  const tok = getHfToken();
+  $("#setToken").value = tok;
+  $("#setToken").placeholder = tok ? "hf_…" : (s.has_token ? "saved token hidden — re-enter to use" : "hf_…");
+  $("#setTokenClearWrap").style.display = (tok || s.has_token) ? "block" : "none";
+  $("#setTokenClear").checked = false;
+  $("#setDefaultDest").value = s.default_dest || "";
+  // D4: surface a corrupt settings.json so the user knows defaults are in play
+  const err = s.settings_error;
+  $("#settingsError").style.display = err ? "block" : "none";
+  $("#settingsError").textContent = err || "";
+  $("#settingsDrawer").classList.add("open");
+}
+
+$("#setRetryDelay").addEventListener("change", e => {
+  $("#setRetryDelayCustom").style.display = e.target.value === "custom" ? "block" : "none";
+});
+
+$("#settingsBtn").addEventListener("click", openSettings);
+$("#settingsClose").addEventListener("click", () => $("#settingsDrawer").classList.remove("open"));
+$("#setDefaultDestBrowse").addEventListener("click", () => openFolderPicker($("#setDefaultDest").value, v => { $("#setDefaultDest").value = v; }));
+
+$("#settingsSave").addEventListener("click", async () => {
+  const unit = $("#setBandwidthUnit").value;
+  const raw = parseFloat($("#setBandwidth").value || "0");
+  const kbps = unit === "MB/s" ? raw * 1024 : raw;
+  const rdSel = $("#setRetryDelay").value;
+  const retryDelay = rdSel === "custom" ? parseFloat($("#setRetryDelayCustom").value || "10") : parseFloat(rdSel);
+  const maxRetries = parseInt($("#setMaxRetries").value || "5", 10);
+  const maxConcurrent = parseInt($("#setMaxConcurrent").value || "3", 10);
+  const segmentsPerFile = parseInt($("#setSegmentsPerFile").value || "4", 10);
+  const token = $("#setToken").value.trim();
+  const defaultDest = $("#setDefaultDest").value.trim();
+  const payload = {
+    bandwidth_kbps: kbps, retry_delay: retryDelay, max_retries: maxRetries, max_concurrent: maxConcurrent,
+    segments_per_file: segmentsPerFile, default_dest: defaultDest
+  };
+  // D10: only include hf_token when the user actually typed one; omitting it
+  // keeps the saved token (the server redacts it in every response anyway).
+  // The "Remove saved token" checkbox sends an explicit empty value to clear it.
+  if ($("#setTokenClear").checked) payload.hf_token = "";
+  else if (token) payload.hf_token = token;
+  const r = await fetch("/api/settings", {method:"PUT", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload)});
+  const d = await r.json();
+  if (d.ok) {
+    state.settings = d.settings;
+    // keep the client-side copy in sync: only when the payload actually carried
+    // a token decision; otherwise the saved token is unchanged and the local
+    // copy stays as-is.
+    if ("hf_token" in payload) {
+      if (payload.hf_token) localStorage.setItem("hfharvester.hfToken", payload.hf_token);
+      else localStorage.removeItem("hfharvester.hfToken");
+    }
+    toast("Settings saved"); $("#settingsDrawer").classList.remove("open");
+  }
+  else toast(d.error || "save failed", true);
+});
+
+$("#themeBtn").addEventListener("click", () => {
+  const cur = document.documentElement.dataset.theme || "dark";
+  document.documentElement.dataset.theme = cur === "dark" ? "light" : "dark";
+  localStorage.setItem("hfharvester.theme", document.documentElement.dataset.theme);
+});
+
+// ---------- init ----------
+restore();
+const savedTheme = localStorage.getItem("hfharvester.theme");
+if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+
+async function restoreJobs() {
+  for (const t of state.tabs) {
+    try {
+      const r = await fetch(`/api/jobs?tab=${encodeURIComponent(t.id)}`);
+      const d = await r.json();
+      if (!d.ok) continue;
+      for (const j of d.jobs || []) {
+        t.jobs.set(j.id, {id: j.id, path: j.path, status: j.status, bytesDone: j.bytes_done || 0, size: j.size || 0,
+                          error: j.error || null, priority: j.priority ?? 0, prescan: j.prescan || null});
+        if (j.status !== "done" && j.status !== "failed" && j.status !== "cancelled") {
+          subscribeJob(t, j.id, findPanel(t.id));
+        }
+      }
+      // v1.2.1 — parked jobs survive a reload; queue them into the collision
+      // modal so the stall is visible immediately (Archer: reload recovery
+      // depended on SSE ring replay alone).
+      syncCollisionJobsFromServer(t);
+    } catch (e) {}
+  }
+}
+
+async function init() {
+  try {
+    const r = await fetch("/api/settings");
+    const d = await r.json();
+    if (d.ok) {
+      state.settings = d.settings;
+      // v1.2.1 — loud fallback: D4 surfaced settings_error only inside the
+      // settings drawer; a corrupt settings.json (defaults in play) now
+      // toasts at load so it can't hide.
+      if (d.settings_error) toast(`⚠ ${d.settings_error} — default settings are in play`, true);
+    }
+  } catch (e) {}
+  if (!state.tabs.length) newTab();
+  else render();
+  await restoreJobs();
+  render();
+  refreshControlState();   // F1 — header pause button reflects server state on load
+  setInterval(refreshControlState, 10000);   // v1.2.1 — stall banner + page-pause labels stay live
+  // v1.2.2 — version badge in the top bar (index() serves the template
+  // statically, so the version is fetched from /health, not server-injected)
+  fetch("/health").then(r => r.json()).then(h => {
+    if (h && h.version) { const b = document.getElementById("verBadge"); if (b) b.textContent = "v" + h.version; }
+  }).catch(() => {});
+}
+init();
+</script>
+</body>
+</html>
