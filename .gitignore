@@ -1,0 +1,23 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+venv/
+.venv/
+env/
+downloads/
+logs/*.log
+!logs/.gitkeep
+!downloads/.gitkeep
+.DS_Store
+Thumbs.db
+desktop.ini
+.env
+.env.local
+settings.json
+manifest.json
+dist/
+*.zip
+
+# internal working docs — not part of the public tree
+docs/
+research/
