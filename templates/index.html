@@ -76,7 +76,7 @@
   .settings-drawer.open { transform:translateX(0); }
   .settings-drawer h2 { font-size:15px; margin:0 0 12px; }
   .settings-drawer label { display:block; font-size:12px; color:var(--muted); margin:10px 0 4px; }
-  .settings-drawer input, .settings-drawer select { width:100%; }
+  .settings-drawer input, .settings-drawer select, .settings-drawer textarea { width:100%; }
   .settings-drawer .row2 { display:flex; gap:8px; }
   .settings-drawer .row2 > * { flex:1; }
   .modal-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.5); display:none; z-index:60; }
@@ -163,6 +163,9 @@
     <input type="text" id="setDefaultDest">
     <button class="small" id="setDefaultDestBrowse">Browse</button>
   </div>
+  <label>Network roots — one per line</label>
+  <textarea id="setNetworkRoots" rows="3" placeholder="\\nas\share\models&#10;/mnt/nas" spellcheck="false"></textarea>
+  <div style="font-size:11px; color:var(--muted); margin-top:4px;">UNC shares (Windows) and NFS/SMB mount points (Linux) the folder picker can browse and save into. Additive — set alongside the browse allowlist, not instead of it. Folders picked with the native Windows dialog are added here automatically.</div>
   <div id="settingsError" style="display:none; margin-top:10px; padding:8px 10px; border:1px solid #b45309; border-radius:6px; color:#b45309; font-size:12px;"></div>
   <div style="display:flex; gap:8px; margin-top:14px;">
     <button class="primary" id="settingsSave">Save</button>
@@ -757,7 +760,16 @@ function wireTab(t, panel) {
   urlInput.addEventListener("keydown", e => { if (e.key === "Enter") fetchFiles(t, panel); });
   const destInput = panel.querySelector(".dest-input");
   destInput.addEventListener("input", () => { t.dest = destInput.value; persist(); });
-  panel.querySelector(".browse-btn").addEventListener("click", () => openFolderPicker(destInput.value, v => { destInput.value = v; t.dest = v; persist(); }));
+  panel.querySelector(".browse-btn").addEventListener("click", async () => {
+    const apply = v => { destInput.value = v; t.dest = v; persist(); };
+    if (isWindowsClient()) {
+      const res = await pickFolderNative();
+      if (res.cancelled) return;                       // user cancelled the OS dialog — respect it
+      if (res.path) { await noteNetworkRoot(res.path); apply(res.path); return; }
+      toast(res.error || "Native dialog failed — using the built-in picker", true);
+    }
+    openFolderPicker(destInput.value, apply);
+  });
   panel.querySelector(".open-btn").addEventListener("click", () => {
     if (!t.dest) return toast("No destination set", true);
     fetch("/api/open-folder", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({path: t.dest})})
@@ -1227,6 +1239,38 @@ let pickerCb = null;
 let pickerPath = "";
 let pickerOk = false;   // true only when the currently displayed listing loaded successfully
 
+// ---------- native folder dialog (v1.2.5) ----------
+// User preference: the Windows build picks folders with the native OS dialog
+// (server-side tkinter, POST /api/browse/native) instead of the built-in web
+// picker. Any failure — headless host, no display, user cancel — falls back
+// to the web picker. UNC paths picked here are registered under Settings →
+// Network Roots so the D10 browse allowlist and the dest index scan accept
+// them.
+function isWindowsClient() {
+  const p = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
+  return /Win/i.test(p);
+}
+async function pickFolderNative() {
+  try {
+    const r = await fetch("/api/browse/native", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const d = await r.json();
+    if (d && d.ok && d.path) return { path: d.path };
+    if (d && d.ok && d.cancelled) return { cancelled: true };
+    return { error: (d && d.error) || "native dialog failed" };
+  } catch (e) { return { error: String(e) }; }
+}
+async function noteNetworkRoot(p) {
+  if (!/^\\\\/.test(p)) return;   // only UNC paths need registering
+  const roots = new Set(state.settings.network_roots || []);
+  if (roots.has(p)) return;
+  roots.add(p);
+  try {
+    const r = await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ network_roots: [...roots] }) });
+    const d = await r.json();
+    if (d && d.ok) { state.settings.network_roots = d.settings.network_roots; toast("Folder saved to Network Roots in Settings"); }
+  } catch (e) { toast("Could not save network root — add it under Settings → Network Roots", true); }
+}
+
 async function openFolderPicker(current, cb, title) {
   pickerCb = cb;
   pickerPath = current || "";
@@ -1621,6 +1665,8 @@ function openSettings() {
   $("#setTokenClearWrap").style.display = (tok || s.has_token) ? "block" : "none";
   $("#setTokenClear").checked = false;
   $("#setDefaultDest").value = s.default_dest || "";
+  // v1.2.5 — network roots (UNC shares / NFS-SMB mounts), additive to D10
+  $("#setNetworkRoots").value = (s.network_roots || []).join("\n");
   // D4: surface a corrupt settings.json so the user knows defaults are in play
   const err = s.settings_error;
   $("#settingsError").style.display = err ? "block" : "none";
@@ -1647,9 +1693,10 @@ $("#settingsSave").addEventListener("click", async () => {
   const segmentsPerFile = parseInt($("#setSegmentsPerFile").value || "4", 10);
   const token = $("#setToken").value.trim();
   const defaultDest = $("#setDefaultDest").value.trim();
+  const networkRoots = $("#setNetworkRoots").value.split("\n").map(v => v.trim()).filter(Boolean);
   const payload = {
     bandwidth_kbps: kbps, retry_delay: retryDelay, max_retries: maxRetries, max_concurrent: maxConcurrent,
-    segments_per_file: segmentsPerFile, default_dest: defaultDest
+    segments_per_file: segmentsPerFile, default_dest: defaultDest, network_roots: networkRoots
   };
   // D10: only include hf_token when the user actually typed one; omitting it
   // keeps the saved token (the server redacts it in every response anyway).

@@ -34,7 +34,7 @@ import logging
 import requests
 from flask import Flask, Response, jsonify, request, send_from_directory, stream_with_context
 
-VERSION = "1.2.4"
+VERSION = "1.2.5"
 APP_NAME = "HF-Harvester"
 DEFAULT_PORT = 8346
 BOUND_PORT = DEFAULT_PORT  # set in main(); used by the Host check
@@ -111,6 +111,7 @@ DEFAULT_SETTINGS = {
     "hf_token": "",
     "default_dest": str(DEFAULT_DEST),
     "browse_allowlist": [],       # empty = legacy root list; set paths to scope /api/browse
+    "network_roots": [],          # v1.2.5 — UNC shares / NFS-SMB mount points; additive to the allowlist
 }
 
 # Redaction marker shown in place of the real HF token in settings API
@@ -1566,6 +1567,23 @@ def run_job(job_id: str) -> None:
         total_written = 0
         if use_segments:
             loaded = _load_sidecar(sidecar_path, expected, len(ranges), identity) if out_path.exists() else None
+            if out_path.exists() and loaded is None and expected > 0:
+                # v1.2.5 — D1 extension (reported bug: "segmented overwrite
+                # leaves stale trailing bytes and the manifest records a wrong
+                # SHA256"). The segmented path must not infer resume state from
+                # the raw on-disk size. An unvouched file — no valid sidecar,
+                # e.g. the OVERWRITE case where the prior download completed
+                # and its sidecar was deleted but the old revision is still on
+                # disk — would keep stale trailing bytes past `expected`; the
+                # finalize check only sums sidecar counts, so the chimera
+                # would pass and the manifest would record a wrong size plus a
+                # SHA256 describing none of the bytes on disk. Wipe and
+                # re-download; any collision parks the job first, so the user
+                # has already authorized replacing the file (created_out is
+                # set at the decision gate).
+                try: out_path.unlink()
+                except Exception: pass
+                _remove_sidecar(sidecar_path)
             disk_bytes = out_path.stat().st_size if out_path.exists() else 0
             segs = []
             for i, (st, en) in enumerate(ranges):
@@ -1782,7 +1800,20 @@ def run_job(job_id: str) -> None:
                 ok = (expected <= 0 and disk > 0) or (disk == expected)
             if not ok: raise RuntimeError(f"download incomplete ({job.bytes_done}/{expected or '?'} bytes)")
             final_size = out_path.stat().st_size if out_path.exists() else 0
-            job.sha256 = hasher.hexdigest() if final_size > 0 else None
+            if use_segments and expected > 0 and final_size != expected:
+                # v1.2.5 — defensive: never record a manifest SHA256 that does
+                # not describe the bytes on disk. A chimera file (stale tail
+                # survived a silent partial write on a flaky network share) is
+                # cut back to `expected` and re-hashed from disk, so the
+                # recorded size and SHA256 always agree with reality.
+                log.warning("finalize: dest %s is %d bytes, expected %d — truncating and re-hashing",
+                            out_path, final_size, expected)
+                try: _truncate_to(out_path, expected)
+                except Exception: pass
+                final_size = out_path.stat().st_size if out_path.exists() else 0
+                job.sha256 = _file_sha256(out_path) if final_size > 0 else None
+            else:
+                job.sha256 = hasher.hexdigest() if final_size > 0 else None
             try:
                 upsert_manifest({"repo_type": job.repo_type, "repo_id": job.repo_id, "path": job.path,
                                  "dest": str(out_path), "dest_root": str(job.dest),
@@ -2375,10 +2406,27 @@ def job_events(job_id: str):
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+def _network_roots() -> list[str]:
+    """v1.2.5 — user-configured network paths: UNC shares (Windows:
+    \\\\server\\share\\models) and NFS/SMB mount points (Linux: /mnt/nas).
+    Additive to the legacy root list on every platform, so downloads can be
+    saved over the network without loosening the browse allowlist (D10)."""
+    roots = load_settings().get("network_roots")
+    if not isinstance(roots, list):
+        return []
+    out: list[str] = []
+    for r in roots:
+        r = str(r).strip()
+        if r and r not in out:
+            out.append(r)
+    return out
+
+
 def _browse_roots() -> list[str]:
-    """Roots for the folder picker (U3): existing drive letters on Windows,
-    '/' + home elsewhere. Additive — /api/browse keeps its existing fields."""
-    roots: list[str] = []
+    """Roots for the folder picker (U3): configured network roots first, then
+    existing drive letters on Windows / '/' + home elsewhere. Additive —
+    /api/browse keeps its existing fields."""
+    roots: list[str] = list(_network_roots())
     if sys.platform.startswith("win"):
         import string
         for letter in string.ascii_uppercase:
@@ -2395,18 +2443,27 @@ def _browse_roots() -> list[str]:
         home = str(Path.home())
         if home and home not in roots:
             roots.append(home)
-    return roots
+    # dedupe while preserving order
+    seen, out = set(), []
+    for r in roots:
+        if r not in seen:
+            seen.add(r)
+            out.append(r)
+    return out
 
 
 def _allowed_roots() -> list[str]:
-    """D10 — filesystem scope for /api/browse, /api/open-folder and
-    /api/manifest/load. Configured via the browse_allowlist setting; empty (the
-    default) falls back to the legacy root list so default UX is unchanged, but
-    a tighter list can be set at any time and is enforced immediately."""
-    roots = load_settings().get("browse_allowlist")
-    if isinstance(roots, list) and roots:
-        return [str(r) for r in roots]
-    return _browse_roots()
+    """D10 — filesystem scope for /api/browse, /api/open-folder, /api/index/scan
+    and /api/manifest/load. Configured via the browse_allowlist setting; empty
+    (the default) falls back to the legacy root list. v1.2.5 — network_roots
+    are ADDITIVE in all cases: a network share the user configured is always
+    in scope, even when a tighter browse allowlist is set."""
+    base = load_settings().get("browse_allowlist")
+    roots = [str(r) for r in base] if isinstance(base, list) and base else _browse_roots()
+    for nr in _network_roots():
+        if nr not in roots:
+            roots.append(nr)
+    return roots
 
 
 def _within_roots(p: Path) -> bool:
@@ -2446,6 +2503,35 @@ def api_browse():
     parent = str(p.parent) if p.parent != p else None
     return jsonify({"ok": True, "path": str(p), "parent": parent, "entries": entries,
                     "roots": _browse_roots()})
+
+
+@app.post("/api/browse/native")
+def api_browse_native():
+    """v1.2.5 — native OS folder picker for the Windows build (user request:
+    "the windows version to use the native windows file browser"). Runs the
+    server-side tkinter dialog on the same machine as the browser; the choice
+    flows back to the UI, which falls back to the built-in web picker on any
+    failure (headless host, no display, user cancel). UNC shares picked here
+    are registered by the UI under Settings → Network Roots."""
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"native dialog unavailable: {e}"}), 501
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        try: root.attributes("-topmost", True)
+        except Exception: pass
+        try:
+            path = filedialog.askdirectory(parent=root, title="Select destination folder")
+        finally:
+            root.destroy()   # never leak the hidden root window on a dialog error
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"native dialog failed: {e}"}), 500
+    if not path:
+        return jsonify({"ok": True, "cancelled": True})
+    return jsonify({"ok": True, "path": path})
 
 
 @app.post("/api/open-folder")
@@ -2754,6 +2840,18 @@ def api_settings_put():
             s["hf_token"] = t
     if "default_dest" in data:
         s["default_dest"] = ("" if data["default_dest"] is None else str(data["default_dest"])).strip()
+    if "network_roots" in data:
+        # v1.2.5 — network paths (UNC shares / NFS-SMB mounts) the picker may
+        # browse and save into. Additive to the D10 browse allowlist.
+        nr = data["network_roots"]
+        if not isinstance(nr, list):
+            return jsonify({"ok": False, "error": "network_roots must be a list of paths"}), 400
+        cleaned: list[str] = []
+        for r in nr:
+            r = str(r).strip()
+            if r and r not in cleaned:
+                cleaned.append(r)
+        s["network_roots"] = cleaned[:64]
     save_settings(s)
     out = dict(s)
     # D10 — redact the token in the response too; the client just wrote it and

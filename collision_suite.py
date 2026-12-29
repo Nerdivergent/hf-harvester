@@ -2227,5 +2227,135 @@ def t56_cancel_nested_cleanup(env):
     wait_done(c, jid)
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# v1.2.5 tests — reported bug: "segmented overwrite leaves stale trailing
+# bytes and the manifest records a wrong SHA256" (finalize check at the
+# old app.py:1779). Plus network pathing and the native Windows dialog.
+# ─────────────────────────────────────────────────────────────────────────────
+
+@test
+def t57_segmented_overwrite_no_stale_tail(env):
+    """v1.2.5: a segmented OVERWRITE of a LONGER old revision must not leave
+    stale trailing bytes behind; the file on disk and the manifest size/SHA256
+    must agree. Old code: the unvouched file was never truncated, segments
+    wrote [0, expected) past a longer file, finalize summed only sidecar
+    counts, and the manifest recorded the OLD size with a SHA256 of the new
+    prefix only."""
+    content = b"NEW CONTENT " * 36          # 468 bytes expected
+    old = b"OLD " * 200                       # 800 bytes on disk — LONGER
+    hf = env.hf()
+    hf.add("repoA", "model.bin", content)
+    env.write_settings({"default_dest": str(env.dest), "max_concurrent": 4,
+                        "max_retries": 1, "retry_delay": 0.05,
+                        "segments_per_file": 4, "bandwidth_kbps": 0})
+    planted = env.plant("model.bin", old)
+    jid = queue(env.client(), "models", "repoA", "model.bin", size=len(content))
+    wait_parked(env.client(), jid)
+    decide(env.client(), jid, "overwrite")
+    r = wait_done(env.client(), jid)
+    assert r["status"] == "done"
+    assert planted.read_bytes() == content, "stale trailing bytes survived the overwrite"
+    e = env.manifest_entry("repoA", "model.bin")
+    assert e and e["size"] == len(content), f"manifest size wrong: {e}"
+    assert e and e["sha256"] == hashlib.sha256(content).hexdigest(), "manifest sha256 wrong"
+
+
+@test
+def t58_segmented_resume_not_wiped(env):
+    """v1.2.5 regression guard: a sidecar-backed partial resume must NOT be
+    treated as an unvouched file and wiped. The job continues from the
+    sidecar's recorded byte count, not from zero."""
+    content = bytes(range(256)) * 4           # 1024 bytes
+    hf = env.hf()
+    hf.add("repoA", "model.bin", content)
+    env.write_settings({"default_dest": str(env.dest), "max_concurrent": 4,
+                        "max_retries": 1, "retry_delay": 0.05,
+                        "segments_per_file": 4, "bandwidth_kbps": 0})
+    ranges = app._segment_ranges(len(content), 4)
+    segs = [
+        {"start": st, "end": en, "bytes_done": 256 if i == 0 else (100 if i == 1 else 0)}
+        for i, (st, en) in enumerate(ranges)
+    ]
+    blob_id = hashlib.sha256(content).hexdigest()
+    sidecar = env.dest / "model.bin.hfseg.json"
+    app._save_sidecar(sidecar, len(content), segs,
+                      {"repo_type": "models", "repo_id": "repoA",
+                       "path": "model.bin", "blob_id": blob_id})
+    env.plant("model.bin", content[:356])     # 256 (seg0) + 100 (seg1) done
+    jid = queue(env.client(), "models", "repoA", "model.bin", size=len(content))
+    r = wait_done(env.client(), jid)          # gate-exempt: must NOT park
+    assert r["status"] == "done"
+    assert (env.dest / "model.bin").read_bytes() == content
+    assert not sidecar.exists(), "sidecar not removed after completion"
+    rngs = [c["headers"].get("Range", "") for c in app.requests.calls
+            if c["headers"].get("Range", "") != "bytes=0-0"]
+    assert "bytes=356-511" in rngs, f"segment 1 did not resume at sidecar offset: {rngs}"
+    assert not any(rng.startswith("bytes=0-255") for rng in rngs), "segment 0 re-downloaded"
+
+
+@test
+def t59_network_roots_scope_and_picker(env):
+    """v1.2.5: user-configured network roots are ADDITIVE to the D10 browse
+    allowlist and lead the picker's Jump-to list — UNC shares (Windows) and
+    NFS/SMB mount points (Linux) can be browsed and scanned over the network."""
+    nas = env.root / "nas"
+    nas.mkdir()
+    env.write_settings({"default_dest": str(env.dest), "max_concurrent": 4,
+                        "max_retries": 1, "retry_delay": 0.05,
+                        "segments_per_file": 4, "bandwidth_kbps": 0,
+                        "browse_allowlist": ["C:\\Models"],
+                        "network_roots": [str(nas), "  /srv/models  ", "", "/srv/models"]})
+    assert app._network_roots() == [str(nas), "/srv/models"]   # cleaned + deduped
+    assert app._within_roots(nas / "models")                    # in scope via network root
+    assert app._within_roots(Path("/srv/models"))               # authorized even if unreachable
+    assert not app._within_roots(env.dest)                      # allowlist still restrictive
+    assert not app._within_roots(Path("/"))
+    roots = app._browse_roots()
+    assert roots[0] == str(nas), "network roots lead the picker list"
+    d = env.client().get("/api/browse?path=" + str(nas)).get_json()
+    assert d["ok"] and str(nas) in d["roots"]
+    r = env.client().get("/api/browse?path=" + str(env.dest))
+    assert r.status_code == 403                                 # outside scope
+    # PUT round-trip: clean, dedupe, reject wrong shape
+    r = env.client().put("/api/settings", json={"network_roots": ["\\\\nas\\models", "/mnt/nas", "", "  /mnt/nas  "]})
+    d = r.get_json()
+    assert d["ok"] and d["settings"]["network_roots"] == ["\\\\nas\\models", "/mnt/nas"]
+    r = env.client().put("/api/settings", json={"network_roots": "oops"})
+    assert r.status_code == 400
+
+
+@test
+def t60_native_picker_endpoint(env):
+    """v1.2.5: POST /api/browse/native wires the server-side OS folder dialog
+    (Windows build preference: native Windows file browser). The choice flows
+    back; cancel and failure are distinguished so the UI can fall back to the
+    built-in web picker."""
+    import tkinter as tk
+    from tkinter import filedialog as fd
+    calls = []
+
+    class FakeTk:
+        def withdraw(self): pass
+        def attributes(self, *a, **kw): pass
+        def destroy(self): pass
+
+    orig_tk, orig_ask = tk.Tk, fd.askdirectory
+    try:
+        tk.Tk = FakeTk
+        fd.askdirectory = lambda **kw: (calls.append(kw), "/tmp/chosen")[1]
+        d = env.client().post("/api/browse/native").get_json()
+        assert d["ok"] and d["path"] == "/tmp/chosen"
+        assert calls and calls[0].get("title"), "dialog title not set"
+        fd.askdirectory = lambda **kw: ""
+        d = env.client().post("/api/browse/native").get_json()
+        assert d["ok"] and d.get("cancelled"), "cancel not distinguished"
+        def boom(**kw): raise RuntimeError("no display")
+        fd.askdirectory = boom
+        r = env.client().post("/api/browse/native")
+        assert r.status_code == 500 and not r.get_json()["ok"]
+    finally:
+        tk.Tk, fd.askdirectory = orig_tk, orig_ask
+
+
 if __name__ == "__main__":
     sys.exit(run_all())

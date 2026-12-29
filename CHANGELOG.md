@@ -1,5 +1,39 @@
 # Changelog
 
+## v1.2.5 — 2026-12-29
+
+### Fixed
+
+- **Segmented overwrite no longer leaves stale trailing bytes** (reported
+  externally; the finalize check at the old `app.py:1779`). When a job chose
+  *overwrite* on a newer revision, the old (longer) file on disk was never
+  truncated: segments wrote only `[0, expected)`, the completion check summed
+  sidecar counts only, and the manifest recorded the OLD file size with a
+  SHA256 describing none of the bytes actually on disk — a chimera file that
+  passed the `up_to_date` size check. Unvouched dest files are now wiped
+  before the segmented transfer starts, and the finalize step defensively
+  re-hashes from disk if the on-disk size ever disagrees with the expected
+  size.
+- **Network paths in the browse scope.** New `network_roots` setting (also in
+  Settings → Network Roots): UNC shares on Windows (`\\server\share\models`)
+  and NFS/SMB mount points on Linux (`/mnt/nas`) are added to the D10 browse
+  allowlist on every platform and lead the folder picker's Jump-to list, so
+  files can be browsed and saved over the network without loosening the
+  allowlist. Folders picked with the native dialog are registered
+  automatically.
+
+### Added
+
+- **Native folder dialog on Windows.** The Windows build now opens the OS's
+  own folder picker (server-side `tkinter` dialog via `POST
+  /api/browse/native`) instead of the built-in web picker; any failure
+  (headless host, no display, user cancel) falls back to the web picker. The
+  native dialog can browse network locations directly.
+- `POST /api/browse/native` endpoint; `network_roots` in the settings API
+  (list of paths, cleaned and deduped, capped at 64).
+- Regression tests t57–t60 (segmented overwrite tail, resume not wiped,
+  network-root scope, native picker wiring).
+
 ## v1.2.4 — 2026-12-27 — Initial public release
 
 First public release of HF-Harvester: a local web app for browsing and
