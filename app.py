@@ -34,7 +34,7 @@ import logging
 import requests
 from flask import Flask, Response, jsonify, request, send_from_directory, stream_with_context
 
-VERSION = "1.2.5"
+VERSION = "1.2.6"
 APP_NAME = "HF-Harvester"
 DEFAULT_PORT = 8346
 BOUND_PORT = DEFAULT_PORT  # set in main(); used by the Host check
@@ -333,6 +333,7 @@ class Job:
     _generation: int = 0
     _response: object = field(default=None)
     _slot_freed: bool = False                     # B8 — guard so finally cleanup runs exactly once per thread
+    _pre_overwrite_bak: str | None = None         # v1.2.5 fix — path to the renamed old revision (restored on failure, deleted on success)
 
     def emit(self, evt: dict):
         with self._lock:
@@ -1281,6 +1282,12 @@ def run_job(job_id: str) -> None:
             if job.created_out:          # B4 — only delete what this job created
                 try: out_path.unlink(missing_ok=True)
                 except Exception: pass
+            # restore pre-overwrite backup if the wipe branch created one
+            bak_s = getattr(job, "_pre_overwrite_bak", None)
+            if bak_s:
+                try: Path(bak_s).rename(out_path)
+                except Exception: pass
+                job._pre_overwrite_bak = None
             _remove_sidecar(sidecar_path)
             job.status = "cancelled"
         expected = int(job.size or 0)
@@ -1504,6 +1511,15 @@ def run_job(job_id: str) -> None:
             # They are real files, not errors: write the empty file, record it in
             # the manifest, mark the job done (documented decision, see fix report).
             try:
+                # v1.2.5 — a 0-byte placeholder over a NON-EMPTY file must clear
+                # the old bytes first: touch() does NOT truncate, so the overwrite
+                # decision (created_out / explicit overwrite) has to remove the
+                # stale file or the manifest records a chimera (size 0, empty sha)
+                # describing none of the bytes on disk and the next scan re-parks
+                # forever (local size != upstream size 0). Pre-existing files are
+                # only removed under the job's overwrite authority (B4).
+                if out_path.exists() and (job.created_out or job.decision == "overwrite"):
+                    out_path.unlink()
                 out_path.touch()
             except Exception as e:
                 job.status = "failed"; job.error = f"dest open failed: {e}"
@@ -1581,8 +1597,12 @@ def run_job(job_id: str) -> None:
                 # re-download; any collision parks the job first, so the user
                 # has already authorized replacing the file (created_out is
                 # set at the decision gate).
-                try: out_path.unlink()
+                # v1.2.5 fix: rename to a backup instead of unlink, so a
+                # failed download can restore the previous revision.
+                bak = out_path.with_name(out_path.name + ".hf-preoverwrite.bak")
+                try: out_path.rename(bak)
                 except Exception: pass
+                job._pre_overwrite_bak = str(bak)
                 _remove_sidecar(sidecar_path)
             disk_bytes = out_path.stat().st_size if out_path.exists() else 0
             segs = []
@@ -1823,6 +1843,11 @@ def run_job(job_id: str) -> None:
                 log.warning("manifest upsert failed: %s", e)
             log.info("completed %d bytes sha256=%s", final_size, job.sha256)
             _remove_sidecar(sidecar_path)   # both paths: completed file is authoritative, sidecar is stale
+            bak_s = getattr(job, "_pre_overwrite_bak", None)   # v1.2.5 fix: success → drop backup
+            if bak_s:
+                try: Path(bak_s).unlink()
+                except Exception: pass
+                job._pre_overwrite_bak = None
             job.status = "done"; job.bytes_done = final_size
             job.emit({"type": "file_done", "bytes": final_size})
             return _finish_slot(job, gen)
@@ -1841,6 +1866,12 @@ def run_job(job_id: str) -> None:
             return _finish_slot(job, gen)
         except Exception as e:
             if job._cancel_event.is_set(): _cancel_cleanup(); return _finish_slot(job, gen)
+            # v1.2.5 fix: restore pre-overwrite backup if the wipe branch created one
+            bak_s = getattr(job, "_pre_overwrite_bak", None)
+            if bak_s:
+                try: Path(bak_s).rename(out_path)
+                except Exception: pass
+                job._pre_overwrite_bak = None
             log.error("download failed: %s", e)
             # v1.2.2 — job logs go to logs/job-*.log only (propagate=False); mirror
             # failures to the server console so the terminal shows why a job died.
@@ -2505,33 +2536,165 @@ def api_browse():
                     "roots": _browse_roots()})
 
 
+# ---------------------------------------------------------------------------
+# Native folder dialog (v1.2.5 Windows; v1.2.6 Linux parity)
+# ---------------------------------------------------------------------------
+
+_NATIVE_DIALOG_TITLE = "Select destination folder"
+
+
+def _tkinter_dialog(title: str) -> tuple[str, str]:
+    """Hidden-root tkinter directory dialog. Returns ("ok", path) on pick,
+    ("cancel", "") on user cancel; raises on display/dialog errors so the
+    caller can map them to a failure status. Used on Windows and as the
+    Linux fallback when zenity is unavailable."""
+    import tkinter as tk
+    from tkinter import filedialog
+    root = tk.Tk()
+    root.withdraw()
+    try: root.attributes("-topmost", True)
+    except Exception: pass
+    try:
+        path = filedialog.askdirectory(parent=root, title=title)
+    finally:
+        root.destroy()   # never leak the hidden root window on a dialog error
+    if not path:
+        return ("cancel", "")
+    return ("ok", path)
+
+
+def _zenity_dialog(title: str) -> tuple[str, str]:
+    """GTK file chooser via zenity — the most native-feeling picker on
+    desktop Linux (GNOME/KDE). Zenity exit codes: 0 = OK (path on stdout),
+    1 = user cancel, 5 = error. With no display zenity exits 1 but prints a
+    Gtk warning on stderr, so cancel is only reported when stderr is empty;
+    any other failure falls through to the next mechanism. A 10-minute
+    timeout is mapped to cancel so the UI never pops a second dialog."""
+    if not shutil.which("zenity"):
+        return ("error", "zenity not found")
+    try:
+        proc = subprocess.run(
+            ["zenity", "--file-selection", "--directory", "--title", title],
+            capture_output=True, text=True, timeout=600)
+    except subprocess.TimeoutExpired:
+        return ("cancel", "")
+    except (OSError, ValueError) as e:
+        return ("error", f"zenity failed to run: {e}")
+    if proc.returncode == 0:
+        return ("ok", proc.stdout.rstrip("\n"))
+    if proc.returncode == 1 and not proc.stderr.strip():
+        return ("cancel", "")
+    return ("error", (proc.stderr.strip() or "zenity exited with an error")[:200])
+
+
+_NET_FSTYPES = {"nfs", "nfs4", "cifs", "smbfs", "fuse.smbfs", "fuse.cifs",
+                "9p", "glusterfs", "afs"}
+
+
+def _net_mounts() -> list[tuple[str, str]]:
+    """(fstype, mountpoint) pairs for mounted network filesystems, read from
+    /proc/mounts. Missing/unreadable file => empty list (headless hosts
+    often lack it)."""
+    out: list[tuple[str, str]] = []
+    try:
+        with open("/proc/mounts") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) >= 3 and parts[2] in _NET_FSTYPES:
+                    out.append((parts[2], parts[1]))
+    except OSError:
+        pass
+    return out
+
+
+def _is_network_path(p: str) -> bool:
+    """True when p lives on (or inside) a mounted network filesystem — the
+    Linux analogue of a Windows UNC share (\\\\server\\share\\...)."""
+    try:
+        rp = Path(p).resolve()
+    except Exception:
+        return False
+    for _fstype, mp in _net_mounts():
+        try:
+            if rp == mp or Path(mp).resolve() in rp.parents:
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _register_network_root(p: str) -> bool:
+    """Add p to the network_roots setting, server-side. Mirrors the UI's
+    noteNetworkRoot() so a Linux network mount picked via the native dialog
+    is browsable/scannable over the network (D10 additive scope, v1.2.5)."""
+    s = load_settings()
+    roots = s.get("network_roots")
+    if not isinstance(roots, list):
+        roots = []
+    if p in roots:
+        return False
+    roots.append(p)
+    s["network_roots"] = roots[:64]
+    save_settings(s)
+    return True
+
+
 @app.post("/api/browse/native")
 def api_browse_native():
     """v1.2.5 — native OS folder picker for the Windows build (user request:
-    "the windows version to use the native windows file browser"). Runs the
-    server-side tkinter dialog on the same machine as the browser; the choice
-    flows back to the UI, which falls back to the built-in web picker on any
-    failure (headless host, no display, user cancel). UNC shares picked here
-    are registered by the UI under Settings → Network Roots."""
-    try:
-        import tkinter as tk
-        from tkinter import filedialog
-    except Exception as e:
-        return jsonify({"ok": False, "error": f"native dialog unavailable: {e}"}), 501
-    try:
-        root = tk.Tk()
-        root.withdraw()
-        try: root.attributes("-topmost", True)
-        except Exception: pass
+    "the windows version to use the native windows file browser"). v1.2.6 —
+    the Linux build gets the same treatment: zenity first (most native feel
+    on desktop Linux), tkinter fallback, then 501 so the UI drops back to
+    the built-in web picker. Any failure (headless host, no display, user
+    cancel) falls back in the UI. UNC shares (Windows) and NFS/SMB mount
+    points (Linux) picked here are registered under Settings → Network
+    Roots; the response carries a `mechanism` field so the UI can report
+    which dialog was used."""
+    title = _NATIVE_DIALOG_TITLE
+    if sys.platform.startswith("win"):
         try:
-            path = filedialog.askdirectory(parent=root, title="Select destination folder")
-        finally:
-            root.destroy()   # never leak the hidden root window on a dialog error
-    except Exception as e:
-        return jsonify({"ok": False, "error": f"native dialog failed: {e}"}), 500
-    if not path:
-        return jsonify({"ok": True, "cancelled": True})
-    return jsonify({"ok": True, "path": path})
+            status, val = _tkinter_dialog(title)
+        except ImportError as e:
+            return jsonify({"ok": False, "error": f"native dialog unavailable: {e}"}), 501
+        except Exception as e:
+            return jsonify({"ok": False, "error": f"native dialog failed: {e}"}), 500
+        mech = "tkinter"
+    elif sys.platform.startswith("linux"):
+        mech, status, val = None, "error", "no native dialog mechanism available"
+        for fn, name in ((_zenity_dialog, "zenity"), (_tkinter_dialog, "tkinter")):
+            try:
+                status, val = fn(title)
+            except ImportError as e:
+                status, val = "error", f"native dialog unavailable: {e}"
+            except Exception as e:
+                status, val = "error", str(e)
+            if status != "error":
+                mech = name
+                break
+        if status == "error":
+            return jsonify({"ok": False, "error": val}), 501
+    else:
+        return jsonify({"ok": False,
+                        "error": f"native dialog not supported on {sys.platform}"}), 501
+
+    if status == "cancel":
+        return jsonify({"ok": True, "cancelled": True, "mechanism": mech})
+    # v1.2.6 — D10 allowlist parity with the web picker (/api/browse): a
+    # native pick must not set an out-of-scope dest the queue will reject
+    # later. UNC shares (Windows) are always allowed — the UI auto-registers
+    # them via noteNetworkRoot. Linux network mounts are always allowed and
+    # registered server-side below. Everything else is validated against
+    # _within_roots; a 403 carries an actionable error.
+    if (not val.startswith("\\\\")
+            and not (sys.platform.startswith("linux") and _is_network_path(val))
+            and not _within_roots(Path(val))):
+        return jsonify({"ok": False,
+                        "error": "selected folder is outside the browse allowlist — add it under Settings → Browse Allowlist or Network Roots"}), 403
+    resp: dict = {"ok": True, "path": val, "mechanism": mech}
+    if sys.platform.startswith("linux") and _is_network_path(val):
+        if _register_network_root(val):
+            resp["network_root"] = True
+    return jsonify(resp)
 
 
 @app.post("/api/open-folder")

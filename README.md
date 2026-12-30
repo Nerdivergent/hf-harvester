@@ -10,7 +10,7 @@ Flask backend + single-page vanilla-JS frontend, localhost-only, no build step.
 - Paste a repo URL (`https://huggingface.co/models/owner/repo`, `/datasets/...`, `/spaces/...`) → list every downloadable file with sizes (GB / MB)
 - Select individual files; live totalizer shows selected count + total size
 - Browser-style tabs — each tab is one repo session with its own file list, settings and per-file progress rows (no separate job section)
-- Per-tab destination directory (folder picker + path)
+- Per-tab destination directory (folder picker + path) — native OS folder dialog on Windows (`tkinter`) and Linux (`zenity`, falling back to `tkinter`); network shares/mounts picked there auto-register under Settings → Network Roots
 - Optional HF access token (settings) — wired for gated/private repos; not yet end-to-end verified against a live gated repo
 - Bandwidth cap (KB/s or MB/s, app-wide), applied to all downloads
 - Automatic retry of failed downloads (configurable retry delay and max retries); jobs stalled with no progress for 180 s fail visibly and expose a per-row Retry button

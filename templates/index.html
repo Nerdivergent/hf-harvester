@@ -762,10 +762,20 @@ function wireTab(t, panel) {
   destInput.addEventListener("input", () => { t.dest = destInput.value; persist(); });
   panel.querySelector(".browse-btn").addEventListener("click", async () => {
     const apply = v => { destInput.value = v; t.dest = v; persist(); };
-    if (isWindowsClient()) {
+    if (isWindowsClient() || isLinuxClient()) {
       const res = await pickFolderNative();
       if (res.cancelled) return;                       // user cancelled the OS dialog — respect it
-      if (res.path) { await noteNetworkRoot(res.path); apply(res.path); return; }
+      if (res.path) {
+        if (res.network_root) {
+          // v1.2.6 — the server registered a Linux network mount (NFS/CIFS/SMB);
+          // sync our copy of Settings so the drawer shows it without a refetch.
+          state.settings.network_roots = [...new Set([...(state.settings.network_roots || []), res.path])];
+          toast("Folder saved to Network Roots in Settings");
+        } else if (isWindowsClient()) {
+          await noteNetworkRoot(res.path);             // UNC paths (Windows)
+        }
+        apply(res.path); return;
+      }
       toast(res.error || "Native dialog failed — using the built-in picker", true);
     }
     openFolderPicker(destInput.value, apply);
@@ -1239,22 +1249,29 @@ let pickerCb = null;
 let pickerPath = "";
 let pickerOk = false;   // true only when the currently displayed listing loaded successfully
 
-// ---------- native folder dialog (v1.2.5) ----------
-// User preference: the Windows build picks folders with the native OS dialog
-// (server-side tkinter, POST /api/browse/native) instead of the built-in web
-// picker. Any failure — headless host, no display, user cancel — falls back
-// to the web picker. UNC paths picked here are registered under Settings →
-// Network Roots so the D10 browse allowlist and the dest index scan accept
-// them.
+// ---------- native folder dialog (v1.2.5 Windows; v1.2.6 Linux parity) ----------
+// User preference: the Windows and Linux builds pick folders with the native
+// OS dialog (server-side, POST /api/browse/native) instead of the built-in
+// web picker. On Linux the server tries zenity first, then the server-side
+// tkinter dialog. Any failure — headless host, no display, user cancel —
+// falls back to the web picker. UNC shares (Windows) and NFS/SMB mount
+// points (Linux) picked here are registered under Settings → Network Roots
+// so the D10 browse allowlist and the dest index scan accept them; on
+// Linux the server registers the mount itself and reports it back via the
+// `network_root` flag.
 function isWindowsClient() {
   const p = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
   return /Win/i.test(p);
+}
+function isLinuxClient() {
+  const p = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
+  return /Linux/i.test(p) && !/Android/i.test(p);   // Android UAs contain "Linux"
 }
 async function pickFolderNative() {
   try {
     const r = await fetch("/api/browse/native", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     const d = await r.json();
-    if (d && d.ok && d.path) return { path: d.path };
+    if (d && d.ok && d.path) return { path: d.path, network_root: !!d.network_root };
     if (d && d.ok && d.cancelled) return { cancelled: true };
     return { error: (d && d.error) || "native dialog failed" };
   } catch (e) { return { error: String(e) }; }

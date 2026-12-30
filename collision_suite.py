@@ -2317,9 +2317,9 @@ def t59_network_roots_scope_and_picker(env):
     r = env.client().get("/api/browse?path=" + str(env.dest))
     assert r.status_code == 403                                 # outside scope
     # PUT round-trip: clean, dedupe, reject wrong shape
-    r = env.client().put("/api/settings", json={"network_roots": ["\\\\nas\\models", "/mnt/nas", "", "  /mnt/nas  "]})
+    r = env.client().put("/api/settings", json={"network_roots": ["\\\\\nas\\models", "/mnt/nas", "", "  /mnt/nas  "]})
     d = r.get_json()
-    assert d["ok"] and d["settings"]["network_roots"] == ["\\\\nas\\models", "/mnt/nas"]
+    assert d["ok"] and d["settings"]["network_roots"] == ["\\\\\nas\\models", "/mnt/nas"]
     r = env.client().put("/api/settings", json={"network_roots": "oops"})
     assert r.status_code == 400
 
@@ -2329,7 +2329,8 @@ def t60_native_picker_endpoint(env):
     """v1.2.5: POST /api/browse/native wires the server-side OS folder dialog
     (Windows build preference: native Windows file browser). The choice flows
     back; cancel and failure are distinguished so the UI can fall back to the
-    built-in web picker."""
+    built-in web picker. v1.2.6: pinned to the win32 dispatch branch so this
+    covers the Windows mechanism regardless of host OS."""
     import tkinter as tk
     from tkinter import filedialog as fd
     calls = []
@@ -2339,12 +2340,17 @@ def t60_native_picker_endpoint(env):
         def attributes(self, *a, **kw): pass
         def destroy(self): pass
 
-    orig_tk, orig_ask = tk.Tk, fd.askdirectory
+    orig_tk, orig_ask, orig_plat = tk.Tk, fd.askdirectory, sys.platform
     try:
+        sys.platform = "win32"
         tk.Tk = FakeTk
+        # v1.2.6: the native-dialog allowlist check (t65) requires the picked
+        # path to be in scope; give the fake pick a browse_allowlist entry.
+        env.write_settings({"default_dest": str(env.dest), "browse_allowlist": ["/tmp"]})
         fd.askdirectory = lambda **kw: (calls.append(kw), "/tmp/chosen")[1]
         d = env.client().post("/api/browse/native").get_json()
         assert d["ok"] and d["path"] == "/tmp/chosen"
+        assert d["mechanism"] == "tkinter"
         assert calls and calls[0].get("title"), "dialog title not set"
         fd.askdirectory = lambda **kw: ""
         d = env.client().post("/api/browse/native").get_json()
@@ -2354,8 +2360,205 @@ def t60_native_picker_endpoint(env):
         r = env.client().post("/api/browse/native")
         assert r.status_code == 500 and not r.get_json()["ok"]
     finally:
+        sys.platform = orig_plat
         tk.Tk, fd.askdirectory = orig_tk, orig_ask
 
+
+@test
+def t61_linux_native_dialog_dispatch(env):
+    """v1.2.6: POST /api/browse/native on Linux tries zenity first (most
+    native feel on desktop Linux), falls back to the tkinter dialog when
+    zenity errors, and degrades to 501 when both fail so the UI can use the
+    built-in web picker. A user cancel is respected, never treated as a
+    failure. Unsupported platforms get an honest 501."""
+    orig_plat, orig_zen, orig_tk = sys.platform, app._zenity_dialog, app._tkinter_dialog
+    seen = []
+    try:
+        sys.platform = "linux"
+        app._zenity_dialog = lambda title: (seen.append(("zenity", title)), ("ok", "/tmp/zenity-picked"))[1]
+        app._tkinter_dialog = lambda title: (seen.append(("tkinter", title)), ("ok", "/tmp/tk-picked"))[1]
+        d = env.client().post("/api/browse/native").get_json()
+        assert d["ok"] and d["path"] == "/tmp/zenity-picked"
+        assert d["mechanism"] == "zenity"
+        assert seen == [("zenity", "Select destination folder")], "zenity must be tried first"
+        # user cancel is respected (no second dialog, no error)
+        app._zenity_dialog = lambda title: ("cancel", "")
+        d = env.client().post("/api/browse/native").get_json()
+        assert d["ok"] and d.get("cancelled") and not d.get("path")
+        assert d["mechanism"] == "zenity" and len(seen) == 1
+        # zenity error -> tkinter fallback
+        app._zenity_dialog = lambda title: ("error", "zenity not found")
+        d = env.client().post("/api/browse/native").get_json()
+        assert d["ok"] and d["path"] == "/tmp/tk-picked" and d["mechanism"] == "tkinter"
+        assert [s[0] for s in seen[-2:]] == ["zenity", "tkinter"]
+        # both fail -> 501 with the failure message (UI falls back to web picker)
+        app._tkinter_dialog = lambda title: ("error", "no display")
+        r = env.client().post("/api/browse/native")
+        assert r.status_code == 501 and not r.get_json()["ok"]
+        assert "display" in r.get_json()["error"]
+        # unsupported platform -> 501
+        sys.platform = "darwin"
+        r = env.client().post("/api/browse/native")
+        assert r.status_code == 501 and "not supported" in r.get_json()["error"]
+    finally:
+        sys.platform = orig_plat
+        app._zenity_dialog, app._tkinter_dialog = orig_zen, orig_tk
+
+
+@test
+def t62_linux_native_network_root_registration(env):
+    """v1.2.6: a path picked via the Linux native dialog that lives on a
+    mounted network filesystem (NFS/CIFS/SMB) is registered under Settings
+    → Network Roots server-side — the Linux mirror of the Windows UNC
+    auto-register — and becomes browsable via the additive D10 scope.
+    Local paths are never registered."""
+    nas = "/mnt/nas-shared"
+    orig_plat, orig_mounts = sys.platform, app._net_mounts
+    orig_zen, orig_tk = app._zenity_dialog, app._tkinter_dialog
+    app._zenity_dialog = lambda title: ("ok", f"{nas}/models")
+    app._tkinter_dialog = lambda title: ("error", "tkinter unavailable")
+    app._net_mounts = lambda: [("nfs", nas)]
+    try:
+        sys.platform = "linux"
+        env.write_settings({"default_dest": str(env.dest), "browse_allowlist": [str(env.dest)]})
+        assert app._is_network_path(f"{nas}/models")
+        assert not app._is_network_path(str(env.dest))          # local path, no mount
+        d = env.client().post("/api/browse/native").get_json()
+        assert d["ok"] and d["path"] == f"{nas}/models" and d.get("network_root") is True
+        roots = app.load_settings()["network_roots"]
+        assert roots == [f"{nas}/models"], f"mount not registered: {roots}"
+        assert app._within_roots(Path(f"{nas}/models"))        # additive D10 scope
+        # already registered -> no duplicate, flag omitted on re-pick
+        d = env.client().post("/api/browse/native").get_json()
+        assert d["ok"] and not d.get("network_root")
+        assert app.load_settings()["network_roots"] == [f"{nas}/models"]
+        # local path via native dialog -> never registered
+        env.write_settings({"default_dest": str(env.dest), "browse_allowlist": [str(env.dest)]})
+        app._zenity_dialog = lambda title: ("ok", str(env.dest))
+        d = env.client().post("/api/browse/native").get_json()
+        assert d["ok"] and not d.get("network_root")
+        assert not app._within_roots(Path("/mnt/nowhere"))     # negative control
+    finally:
+        sys.platform = orig_plat
+        app._net_mounts = orig_mounts
+        app._zenity_dialog, app._tkinter_dialog = orig_zen, orig_tk
+
+
+
+
+@test
+def t63_zero_byte_overwrite_no_stale_bytes(env):
+    """v1.2.5 gap: the segmented-overwrite tail fix is gated on
+    expected > 0, but 0-byte HF placeholder files (D5) are a supported tree
+    feature. Overwriting a NON-EMPTY file on disk with a 0-byte revision
+    must leave an EMPTY file on disk, matching the manifest's size 0 +
+    sha256 of empty content. Old code: the D5 branch does out_path.touch()
+    — touch() does NOT truncate — so the old bytes survive and the manifest
+    records a chimera (size 0, empty sha) describing none of the bytes on
+    disk; the next scan re-parks forever because local size (300) !=
+    upstream size (0). The defensive finalize truncate never runs here
+    because the job returns at the D5 branch before reaching finalize."""
+    empty = b""
+    hf = env.hf()
+    hf.add("repoA", "placeholder.bin", empty)
+    planted = env.plant("placeholder.bin", b"OLD" * 100)   # 300 bytes on disk
+    assert planted.stat().st_size == 300
+    c = env.client()
+    jid = queue(c, "models", "repoA", "placeholder.bin", size=0)
+    wait_parked(c, jid)              # size mismatch (300 vs 0) -> collision -> park
+    decide(c, jid, "overwrite")
+    r = wait_done(c, jid)
+    assert r["status"] == "done", r
+    assert planted.stat().st_size == 0, \
+        f"stale bytes survived the 0-byte overwrite: {planted.stat().st_size}"
+    assert planted.read_bytes() == empty
+    e = env.manifest_entry("repoA", "placeholder.bin")
+    assert e and e["size"] == 0, f"manifest size wrong: {e}"
+    assert e and e["sha256"] == hashlib.sha256(empty).hexdigest(), "manifest sha256 wrong"
+
+
+@test
+def t64_wipe_on_failed_overwrite_preserves_old_revision(env):
+    """v1.2.5 regression: the wipe-before-transfer destroys the previous good
+    revision even when the new download fails. The user authorized overwrite,
+    but if the download never completes the old file is permanently gone.
+    In v1.2.4 the segmented path did NOT wipe — the old file survived a
+    failed overwrite attempt."""
+    old_content = b"OLD GOOD REVISION " * 20       # 380 bytes on disk
+    new_content = b"NEW REVISION " * 30              # 390 bytes expected
+    hf = env.hf()
+    hf.add("repoA", "model.bin", old_content)
+    hf.add("repoA", "model.bin", new_content)        # new revision supersedes
+    env.write_settings({"default_dest": str(env.dest), "max_concurrent": 4,
+                        "max_retries": 0, "retry_delay": 0.05,
+                        "segments_per_file": 4, "bandwidth_kbps": 0})
+    # make the DOWNLOAD fail (probe still succeeds — probe check precedes fail_once_on)
+    app.requests.fail_once_on = ("repoA", "model.bin")
+    app.requests.fail_midstream = True
+    planted = env.plant("model.bin", old_content)
+    jid = queue(env.client(), "models", "repoA", "model.bin", size=len(new_content))
+    wait_parked(env.client(), jid)                   # collision gate fires (380 != 390)
+    decide(env.client(), jid, "overwrite")
+    r = wait_done(env.client(), jid)
+    assert r["status"] == "failed", f"expected failed, got {r['status']}: {r}"
+    assert planted.exists(), "old revision destroyed by wipe-on-failed-overwrite"
+    assert planted.read_bytes() == old_content, "old revision content replaced"
+
+
+@test
+def t65_native_dialog_respects_browse_allowlist(env):
+    """v1.2.6: /api/browse/native must enforce the D10 browse allowlist —
+    the web picker (via /api/browse) 403s out-of-scope paths; the native
+    dialog did not. A user with a tight browse_allowlist could pick an
+    out-of-scope folder, set it as dest, and the queue would silently
+    reject it later.
+
+    Fix: the native dialog endpoint validates the returned path against
+    _within_roots; UNC paths (Windows) are always allowed (the UI auto-
+    registers them via noteNetworkRoot) and Linux network mounts are
+    always allowed and registered server-side (t62)."""
+    tight = env.root / "allowed"          # only this subtree is allowed
+    tight.mkdir()
+    outside = env.root / "outside"          # deliberately outside
+    outside.mkdir()
+    env.write_settings({"default_dest": str(env.dest), "max_concurrent": 4,
+                        "max_retries": 1, "retry_delay": 0.05,
+                        "segments_per_file": 4, "bandwidth_kbps": 0,
+                        "browse_allowlist": [str(tight)]})
+
+    orig_plat = sys.platform
+    orig_zen, orig_tk = app._zenity_dialog, app._tkinter_dialog
+    orig_net = app._is_network_path
+    try:
+        sys.platform = "win32"              # exercise the win32 branch
+        app._is_network_path = lambda p: False
+
+        # 1) native dialog returns OUTSIDE path — must be rejected (403),
+        #    because it's outside the allowlist.
+        app._tkinter_dialog = lambda title: ("ok", str(outside))
+        r = env.client().post("/api/browse/native")
+        assert r.status_code == 403, f"native dialog should reject out-of-allowlist path, got: {r.get_json()}"
+        assert "allowlist" in r.get_json()["error"]
+
+        # 2) the web picker independently confirms the path is out of scope
+        r = env.client().get("/api/browse?path=" + str(outside))
+        assert r.status_code == 403, f"web picker should 403 the outside path: {r.status_code}"
+
+        # 3) UNC paths are always allowed (UI auto-registers them)
+        app._tkinter_dialog = lambda title: ("ok", "\\\\nas\\share\\models")
+        d = env.client().post("/api/browse/native").get_json()
+        assert d.get("ok") and d.get("path") == "\\\\nas\\share\\models", \
+            f"native dialog should allow UNC paths, got: {d}"
+
+        # 4) a path INSIDE the allowlist is allowed
+        app._tkinter_dialog = lambda title: ("ok", str(tight))
+        d = env.client().post("/api/browse/native").get_json()
+        assert d.get("ok") and d.get("path") == str(tight), \
+            f"native dialog should allow in-allowlist path, got: {d}"
+    finally:
+        sys.platform = orig_plat
+        app._zenity_dialog, app._tkinter_dialog = orig_zen, orig_tk
+        app._is_network_path = orig_net
 
 if __name__ == "__main__":
     sys.exit(run_all())

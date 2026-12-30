@@ -1,5 +1,58 @@
 # Changelog
 
+## v1.2.6 — 2026-12-30
+
+### Fixed
+
+- **Wipe-on-failed-overwrite no longer destroys the previous good
+  revision** (bug hunt, Track B). The v1.2.5 wipe-before-transfer branch
+  unconditionally `unlink()`ed the old dest file; if the new download then
+  failed (HTTP 500, network drop), the previous revision was permanently
+  gone. The wipe now renames the old file to `<name>.hf-preoverwrite.bak`,
+  restores it on failure (main except handler and cancel cleanup) and
+  drops it on success. Regression test t64.
+- **0-byte HF placeholder overwrite no longer leaves a chimera file**
+  (bug hunt, Track A). The v1.2.5 overwrite wipe is gated on
+  `expected > 0`, so the D5 `expected == 0` branch slipped through:
+  `out_path.touch()` did not clear the old (longer) bytes, the manifest
+  recorded size 0 + the empty-content SHA256 describing none of the on-disk
+  bytes, and the next scan re-parked the job forever. Pre-existing files
+  are now removed under the job's overwrite authority before `touch()`.
+  Regression test t63.
+- **Native folder dialog now enforces the D10 browse allowlist** (bug
+  hunt, Track B). `/api/browse/native` returned whatever the OS dialog
+  gave back with no `_within_roots` validation — the web picker 403s
+  out-of-scope paths, the native dialog did not. Picked paths are now
+  validated; UNC shares (Windows) are always allowed and Linux network
+  mounts are always allowed and auto-registered. Regression test t65.
+
+### Added
+
+- **Native folder dialog on Linux.** The Linux build now opens a native
+  folder picker instead of the built-in web picker, mirroring the Windows
+  build's behavior. The server tries `zenity` first (the most native-feeling
+  picker on desktop Linux), falls back to the server-side `tkinter` dialog
+  when zenity is unavailable, and degrades to the built-in web picker on any
+  remaining failure (headless host, no display). User cancel is respected,
+  never treated as a failure. Client-side gating via `isLinuxClient()`.
+- **Automatic network-root registration on Linux.** Paths picked via the
+  native dialog that live on a mounted network filesystem (NFS/CIFS/SMB,
+  detected from `/proc/mounts`) are registered under Settings → Network
+  Roots server-side, mirroring the Windows UNC auto-register.
+- Regression tests t61–t65 (Linux native dialog dispatch matrix; network
+  mount auto-registration; wipe-on-failed-overwrite backup/restore; 0-byte
+  placeholder overwrite; native-dialog allowlist enforcement). t60 pinned
+  to the Windows dispatch branch.
+
+### Changed
+
+- `POST /api/browse/native` now dispatches on the server platform and
+  returns a `mechanism` field (`"zenity"` | `"tkinter"`); Linux responses
+  may include `network_root: true` when a mount was auto-registered. Linux
+  failures return 501 (was: tkinter 500/501 split) so the UI falls back to
+  the web picker uniformly.
+- `VERSION` bumped to 1.2.6.
+
 ## v1.2.5 — 2026-12-29
 
 ### Fixed
