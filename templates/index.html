@@ -1697,7 +1697,26 @@ $("#setRetryDelay").addEventListener("change", e => {
 
 $("#settingsBtn").addEventListener("click", openSettings);
 $("#settingsClose").addEventListener("click", () => $("#settingsDrawer").classList.remove("open"));
-$("#setDefaultDestBrowse").addEventListener("click", () => openFolderPicker($("#setDefaultDest").value, v => { $("#setDefaultDest").value = v; }));
+$("#setDefaultDestBrowse").addEventListener("click", async () => {
+  const apply = v => { $("#setDefaultDest").value = v; };
+  if (isWindowsClient() || isLinuxClient()) {
+    const res = await pickFolderNative();
+    if (res.cancelled) return;                       // user cancelled the OS dialog — respect it
+    if (res.path) {
+      if (res.network_root) {
+        // v1.2.6 — the server registered a Linux network mount (NFS/CIFS/SMB);
+        // sync our copy of Settings so the drawer shows it without a refetch.
+        state.settings.network_roots = [...new Set([...(state.settings.network_roots || []), res.path])];
+        toast("Folder saved to Network Roots in Settings");
+      } else if (isWindowsClient()) {
+        await noteNetworkRoot(res.path);             // UNC paths (Windows)
+      }
+      apply(res.path); return;
+    }
+    toast(res.error || "Native dialog failed — using the built-in picker", true);
+  }
+  openFolderPicker($("#setDefaultDest").value, apply);
+});
 
 $("#settingsSave").addEventListener("click", async () => {
   const unit = $("#setBandwidthUnit").value;
